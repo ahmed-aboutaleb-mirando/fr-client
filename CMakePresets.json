@@ -1,0 +1,152 @@
+{
+    "version": 4,
+    "configurePresets": [
+        {
+            "name": "windows-base",
+            "hidden": true,
+            "generator": "Visual Studio 17 2022",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "installDir": "${sourceDir}/build/${presetName}/install",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "cl.exe",
+                "CMAKE_CXX_COMPILER": "cl.exe",
+                "CMAKE_POLICY_DEFAULT_CMP0091": "NEW"
+            },
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            }
+        },
+        {
+            "name": "Win_x64-debug_no_parameter",
+            "inherits": "windows-base",
+            "displayName": "Windows x64 Debug No Parameter",
+            "architecture": {
+                "value": "x64",
+                "strategy": "external"
+            },
+            "environment": {"BUILD_TYPE": "Debug"},
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "architecture": "x86_64"
+            }
+        },
+        {
+            "name": "Win_x64-debug_with_parameter",
+            "inherits": "windows-base",
+            "displayName": "Windows x64 Debug With Parameter",
+            "architecture": {
+                "value": "x64",
+                "strategy": "external"
+            },
+            "environment": {"BUILD_TYPE": "Debug"},
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "architecture": "x86_64"
+            }
+        },
+        {
+            "name": "Win_x64-release",
+            "inherits": "windows-base",
+            "displayName": "Windows x64 Release",
+            "architecture": {
+                "value": "x64",
+                "strategy": "external"
+            },
+            "environment": {"BUILD_TYPE": "Release"},
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "architecture": "x86_64"
+            }
+        },
+
+
+
+
+        {
+            "name": "Win_x86-debug_no_parameter",
+            "inherits": "windows-base",
+            "displayName": "Windows x86 Debug No Parameter",
+            "architecture": {
+                "value": "Win32",
+                "strategy": "set"
+            },
+            "environment": {"BUILD_TYPE": "Debug"},
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "architecture": "x86"
+            }
+        },
+        {
+            "name": "Win_x86-debug_with_parameter",
+            "inherits": "windows-base",
+            "displayName": "Windows x86 Debug With Parameter",
+            "architecture": {
+                "value": "Win32",
+                "strategy": "set"
+            },
+            "environment": {"BUILD_TYPE": "Debug"},
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "architecture": "x86"
+            }
+        },
+        {
+            "name": "Win_x86-release",
+            "inherits": "windows-base",
+            "displayName": "Windows x86 Release",
+            "architecture": {
+                "value": "Win32",
+                "strategy": "set"
+            },
+            "environment": {"BUILD_TYPE": "Release"},
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "architecture": "x86"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "build-Win_x64-release",
+            "displayName": "Build Windows x64 Release",
+            "configurePreset": "Win_x64-release",
+            "configuration": "Release"
+        },
+        {
+            "name": "build-Win_x64-debug-no-parameter",
+            "displayName": "Build Windows x64 Debug No parameter",
+            "configurePreset": "Win_x64-debug_no_parameter",
+            "configuration": "Debug"
+        },
+        {
+            "name": "build-Win_x64-debug-with-parameter",
+            "displayName": "Build Windows x64 Debug With Parameter",
+            "configurePreset": "Win_x64-debug_with_parameter",
+            "configuration": "Debug"
+        },
+
+
+
+
+        {
+            "name": "build-Win_x86-release",
+            "displayName": "Build Windows x86 Release",
+            "configurePreset": "Win_x86-release",
+            "configuration": "Release"
+        },
+        {
+            "name": "build-Win_x86-debug-no-parameter",
+            "displayName": "Build Windows x86 Debug No parameter",
+            "configurePreset": "Win_x86-debug_no_parameter",
+            "configuration": "Debug"
+        },
+        {
+            "name": "build-Win_x86-debug-with-parameter",
+            "displayName": "Build Windows x86 Debug With Parameter",
+            "configurePreset": "Win_x86-debug_with_parameter",
+            "configuration": "Debug"
+        }
+    ]
+}

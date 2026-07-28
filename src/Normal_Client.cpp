@@ -1,0 +1,560 @@
+﻿/**
+ * @file Normal_Client.cpp
+ * @brief Implementation of the NORMAL_CLIENT class main functionality
+ * @author Mirando Team
+ * @version 1.0
+ * @date 2025
+ *
+ * This file contains the core implementation of the NORMAL_CLIENT class methods
+ * including constructors, destructors, and the main task functions that handle
+ * camera operations, server connections, and system monitoring. It provides
+ * the central coordination logic for the face recognition system.
+ */
+
+#include "Normal_Client.hpp"
+#include "Logger.hpp"
+
+/**
+ * @brief Handles the closing of the WebSocket connection.
+ *
+ * @param ws_client Pointer to the WebSocket client.
+ * @param ws_hdl WebSocket connection handle.
+ */
+void NORMAL_CLIENT::on_close(client *ws_client, websocketpp::connection_hdl ws_hdl)
+{
+    // Call the base class on_close method
+    WSClientEndpoint::on_close(ws_client, ws_hdl);
+
+    // Check if the client pause flag is set
+    if (att_flag_CLINET_PAUSE.load(std::memory_order_relaxed) == SET)
+    {
+        // Unset the client pause flag
+        att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);
+    }
+}
+
+/**
+ * @brief Handles the reason for pausing the client.
+ *
+ * @return fun_status_t Status of the function execution.
+ */
+fun_status_t NORMAL_CLIENT::ReasonPauseClient()
+{
+    fun_status_t local_function_status = FUN_OK;
+    DEBUG_LOG("Client Pause");
+    // Set the client pause flag
+    att_flag_CLINET_PAUSE = SET;
+    return local_function_status;
+}
+
+/**
+ * @brief Handles the reason for resuming the client.
+ *
+ * @return fun_status_t Status of the function execution.
+ */
+fun_status_t NORMAL_CLIENT::ReasonResumeClient()
+{
+    DEBUG_LOG("Client Resume");
+    fun_status_t local_fun_statuse = FUN_OK;
+    // Unset the client pause flag
+    att_flag_CLINET_PAUSE = UNSET;
+    return local_fun_statuse;
+}
+
+/**
+ * @brief Retrieves the client name.
+ *
+ * @return std::string The client name.
+ */
+std::string NORMAL_CLIENT::GetClientName()
+{
+#ifdef _WIN32
+    char username[256];
+    DWORD username_len = sizeof(username);
+    // Get the username on Windows
+    if (GetUserNameA(username, &username_len))
+    {
+        return std::string(username);
+    }
+    else
+    {
+        return "unknown_user";
+    }
+#else
+    const char *username = getenv("USER");
+    // Get the username on Unix-based systems
+    if (username)
+    {
+        return std::string(username);
+    }
+
+    // Fallback to retrieving username from passwd struct
+    struct passwd *pw = getpwuid(getuid());
+    if (pw && pw->pw_name)
+    {
+        return std::string(pw->pw_name);
+    }
+    else
+    {
+        return "unknown_user";
+    }
+#endif
+}
+
+/**
+ * @brief Checks if the internet is reachable.
+ */
+void NORMAL_CLIENT::Check_InternetReachable()
+{
+    // Check internet connection by attempting to connect to Google
+    if (InternetCheckConnection("https://www.google.com", FLAG_ICC_FORCE_CONNECTION, 0) || InternetCheckConnection("https://www.youtube.com", FLAG_ICC_FORCE_CONNECTION, 0) || InternetCheckConnection("https://www.ultralytics.com", FLAG_ICC_FORCE_CONNECTION, 0))
+    {
+        // Set the internet available flag
+        att_flag_INTERNET_AVAILABLE.store(SET, std::memory_order_relaxed);
+        DEBUG_LOG("******************Check Internet Reachable*********************");
+        DEBUG_LOG("Internet is available!");
+        DEBUG_LOG("**************************************************");
+    }
+    else
+    {
+        // Unset the internet available flag
+        att_flag_INTERNET_AVAILABLE.store(UNSET, std::memory_order_relaxed);
+    }
+}
+
+/**
+ * @brief Checks if the camera is removed.
+ */
+void NORMAL_CLIENT::Check_CameraRemoved()
+{
+    // Enumerate the video capture devices
+    HRESULT hr = MFEnumDeviceSources(att_MFinfo.attributes, &att_MFinfo.devices, &att_MFinfo.deviceCount);
+    if (FAILED(hr))
+    {
+        // Handle failure to enumerate devices
+        std::cerr << "Failed to enumerate video capture devices!" << std::endl;
+        att_MFinfo.attributes->Release();
+        MFShutdown();
+        Init_Media_Foundation();
+        return;
+    }
+    if (att_MFinfo.deviceCount == 0)
+    {
+        DEBUG_LOG("******************Check Camera Removed*********************");
+        DEBUG_LOG("Camera is not available");
+        DEBUG_LOG("**************************************************");
+        // Set the camera not available flag
+        att_flag_CAMERA_NOT_AVALBLE.store(SET, std::memory_order_relaxed);
+    }
+    else
+    {
+        // Unset the camera not available flag
+        att_flag_CAMERA_NOT_AVALBLE.store(UNSET, std::memory_order_relaxed);
+    }
+}
+
+/**
+ * @brief Checks if the ethernet cable is removed.
+ */
+void NORMAL_CLIENT::Check_EthernetRemoved()
+{
+    char ipv4_buffer[INET6_ADDRSTRLEN] = {0};
+    sockaddr_in *ipv4 = nullptr;
+    ULONG dwSize = 0;
+    ULONG dwRetVal = 0;
+    // First call to GetAdaptersInfo to get the necessary buffer size
+    dwRetVal = GetAdaptersAddresses(AF_UNSPEC, 0, nullptr, nullptr, &dwSize);
+    if (dwRetVal != ERROR_BUFFER_OVERFLOW)
+    {
+        DEBUG_LOG("GetAdaptersAddresses failed with error: " + std::to_string(dwRetVal));
+        return;
+    }
+    // Allocate buffer for adapter information using unique_ptr
+    auto pAdapterAddresses = std::unique_ptr<IP_ADAPTER_ADDRESSES, decltype(&::free)>{
+        (IP_ADAPTER_ADDRESSES *)malloc(dwSize), ::free};
+    if (!pAdapterAddresses)
+    {
+        DEBUG_LOG("Memory allocation failed for IP_ADAPTER_ADDRESSES");
+        pAdapterAddresses.release();
+        return;
+    }
+    // Get the adapter information
+    dwRetVal = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_INCLUDE_GATEWAYS, nullptr, pAdapterAddresses.get(), &dwSize);
+    if (dwRetVal == NO_ERROR)
+    {
+        IP_ADAPTER_ADDRESSES *pAdapter = pAdapterAddresses.get();
+        while (pAdapter)
+        {
+            IP_ADAPTER_DNS_SERVER_ADDRESS *pDnsServer = pAdapter->FirstDnsServerAddress;
+            if (pDnsServer != nullptr && pDnsServer->Address.lpSockaddr != nullptr)
+            {
+                sockaddr *sa = pDnsServer->Address.lpSockaddr;
+                ipv4 = (sockaddr_in *)sa;
+                inet_ntop(AF_INET, &ipv4->sin_addr, ipv4_buffer, INET6_ADDRSTRLEN);
+                // Determine connection status
+                if (std::string(ipv4_buffer).find(att_Server_DNS) != std::string::npos)
+                {
+                    if (pAdapter->OperStatus != IfOperStatusUp)
+                    {
+                        DEBUG_LOG("******************Check Ethernet Removed*********************");
+                        DEBUG_LOG("Adapter Name: " + std::string(pAdapterAddresses->AdapterName));
+
+                        DEBUG_LOG("Type: " + std::to_string(pAdapterAddresses->IfType));
+                        DEBUG_LOG("FirstDnsServerAddress: " + std::string(ipv4_buffer));
+                        DEBUG_LOG("Status: " + std::to_string(pAdapterAddresses->OperStatus));
+                        DEBUG_LOG("**************************************************");
+                        // Set the ethernet cable removed flag
+                        att_flag_ETHERNET_CABLE_REMOVED.store(SET, std::memory_order_relaxed);
+                    }
+                    else
+                    {
+                        // Unset the ethernet cable removed flag
+                        att_flag_ETHERNET_CABLE_REMOVED.store(UNSET, std::memory_order_relaxed);
+                    }
+                    break;
+                }
+                // Move to the next adapter
+            }
+            pAdapter = pAdapter->Next;
+        }
+    }
+    else
+    {
+        DEBUG_LOG("GetAdaptersAddresses failed with error: " + std::to_string(dwRetVal));
+    }
+    pAdapterAddresses.release();
+}
+
+/**
+ * @brief Converts action and reason to a JSON string message.
+ *
+ * @param action The action taken.
+ * @param reason The reason for the action.
+ * @return std::string The JSON string message.
+ */
+std::string NORMAL_CLIENT::__ActionReason2String_message(action_t action, reasons_t reason)
+{
+    // Convert action and reason to JSON string
+    return "{\"action\":" + std::to_string(action) + ",\"reason\":" + std::to_string(reason) + " }";
+}
+
+/**
+ * @brief Initializes the Media Foundation.
+ *
+ * @return fun_status_t Status of the function execution.
+ */
+fun_status_t NORMAL_CLIENT::Init_Media_Foundation()
+{
+    fun_status_t local_function_status = FUN_OK;
+
+    // Initialize Media Foundation
+    HRESULT hr = MFStartup(MF_VERSION);
+    if (FAILED(hr))
+    {
+        std::cerr << "Failed to initialize Media Foundation!" << std::endl;
+        local_function_status = FUN_ERROR;
+    }
+    // Create an attribute store for device enumeration
+    hr = MFCreateAttributes(&att_MFinfo.attributes, 1);
+    if (FAILED(hr))
+    {
+        std::cerr << "Failed to create Media Foundation attributes!" << std::endl;
+        MFShutdown();
+        local_function_status = FUN_ERROR;
+    }
+
+    // Specify that we want to enumerate video capture devices
+    hr = att_MFinfo.attributes->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+    if (FAILED(hr))
+    {
+        std::cerr << "Failed to set device enumeration filter!" << std::endl;
+        att_MFinfo.attributes->Release();
+        MFShutdown();
+        local_function_status = FUN_ERROR;
+    }
+
+    return local_function_status;
+}
+
+/**
+ * @brief Sets the state of the client.
+ *
+ * @param newState The new state to set.
+ */
+void NORMAL_CLIENT::setState(NormalClinetStates newState)
+{
+    // Print state transition message
+    DEBUG_LOG("Transitioning from NormalClinetStates " + std::to_string(static_cast<int>(currentState)) + " to NormalClinetStates " + std::to_string(static_cast<int>(newState)));
+    // Set the new state
+    currentState = newState;
+}
+
+/**
+ * @brief Constructor for NORMAL_CLIENT.
+ *
+ * @param camera_index Index of the camera.
+ * @param image_fps Frames per second of the image.
+ * @param image_Brightness Brightness of the image.
+ * @param image_Contrast Contrast of the image.
+ * @param image_Saturation Saturation of the image.
+ * @param image_Frame_Resolution Resolution of the image frame.
+ * @param Server_url URL of the server.
+ * @param Server_DNS DNS of the server.
+ * @param lock_screen_wrong_user_threshold Threshold for wrong user lock screen.
+ * @param lock_screen_no_face_threshold Threshold for no face lock screen.
+ * @param signed_out_spoof_image_threshold Threshold for signed out spoof image.
+ */
+NORMAL_CLIENT::NORMAL_CLIENT(
+    // Camera Properties
+    uint8_t camera_index,
+    uint8_t image_fps,
+    double image_Brightness,
+    double image_Contrast,
+    double image_Saturation,
+    image_resolution_t image_Frame_Resolution,
+    // WebSocket Properties
+    std::string Server_url,
+    std::string Server_DNS,
+    // Thresholds
+    uint16_t lock_screen_wrong_user_threshold,
+    uint16_t lock_screen_no_face_threshold,
+    uint16_t signed_out_spoof_image_threshold,
+    uint16_t error_cable_remove_threshold) : CAMERA_MANAGER(camera_index, image_fps, image_Brightness, image_Contrast, image_Saturation, image_Frame_Resolution),
+                                             WSClientEndpoint(Server_url), ActionManager(lock_screen_wrong_user_threshold, lock_screen_no_face_threshold, signed_out_spoof_image_threshold, error_cable_remove_threshold),
+                                             currentState(NormalClinetStates::INIT), att_Server_DNS(Server_DNS)
+{
+    // Set the logging level to show only errors to avoid excessive log outputs.
+    cv::utils::logging::setLogLevel(cv::utils::logging::LOG_LEVEL_ERROR);
+    // Assign the client name
+    att_sending_data["user_name"].assign(GetClientName());
+    // Initialize flags
+    att_flag_INTERNET_AVAILABLE.store(UNSET, std::memory_order_relaxed);
+    att_flag_ETHERNET_CABLE_REMOVED.store(UNSET, std::memory_order_relaxed);
+    att_flag_CAMERA_NOT_AVALBLE.store(UNSET, std::memory_order_relaxed);
+    att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);
+    // Set the message strategy and handler
+    set_sendMessageStrategy(&att_sendstrategy);
+    set_receiveMessageHandler([this](std::string msg)
+                              { this->TakeDecisionAction(msg); });
+    // Initialize Media Foundation
+    if (Init_Media_Foundation() == FUN_OK)
+    {
+    }
+}
+
+/**
+ * @brief Constructor for NORMAL_CLIENT with client name.
+ *
+ * @param Client_Name Name of the client.
+ * @param camera_index Index of the camera.
+ * @param image_fps Frames per second of the image.
+ * @param image_Brightness Brightness of the image.
+ * @param image_Contrast Contrast of the image.
+ * @param image_Saturation Saturation of the image.
+ * @param image_Frame_Resolution Resolution of the image frame.
+ * @param Server_url URL of the server.
+ * @param Server_DNS DNS of the server.
+ * @param lock_screen_wrong_user_threshold Threshold for wrong user lock screen.
+ * @param lock_screen_no_face_threshold Threshold for no face lock screen.
+ * @param signed_out_spoof_image_threshold Threshold for signed out spoof image.
+ */
+NORMAL_CLIENT::NORMAL_CLIENT(
+    std::string Client_Name,
+    // Camera Properties
+    uint8_t camera_index,
+    uint8_t image_fps,
+    double image_Brightness,
+    double image_Contrast,
+    double image_Saturation,
+    image_resolution_t image_Frame_Resolution,
+    // WebSocket Properties
+    std::string Server_url,
+    std::string Server_DNS,
+    // Thresholds
+    uint16_t lock_screen_wrong_user_threshold,
+    uint16_t lock_screen_no_face_threshold,
+    uint16_t signed_out_spoof_image_threshold,
+    uint16_t error_cable_remove_threshold) : CAMERA_MANAGER(camera_index, image_fps, image_Brightness, image_Contrast, image_Saturation, image_Frame_Resolution),
+                                             WSClientEndpoint(Server_url), ActionManager(lock_screen_wrong_user_threshold, lock_screen_no_face_threshold, signed_out_spoof_image_threshold, error_cable_remove_threshold),
+                                             currentState(NormalClinetStates::INIT), att_Server_DNS(Server_DNS)
+{
+    // Set the logging level to show only errors to avoid excessive log outputs.
+    cv::utils::logging::setLogLevel(cv::utils::logging::LOG_LEVEL_ERROR);
+    att_sending_data["user_name"].assign(Client_Name);
+    att_flag_INTERNET_AVAILABLE.store(UNSET, std::memory_order_relaxed);
+    att_flag_ETHERNET_CABLE_REMOVED.store(UNSET, std::memory_order_relaxed);
+    att_flag_CAMERA_NOT_AVALBLE.store(UNSET, std::memory_order_relaxed);
+    att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);
+    set_sendMessageStrategy(&att_sendstrategy);
+    set_receiveMessageHandler([this](std::string msg)
+                              { this->TakeDecisionAction(msg); });
+    if (Init_Media_Foundation() == FUN_OK)
+    {
+    }
+}
+
+/**
+ * @brief Destructor for NORMAL_CLIENT.
+ */
+NORMAL_CLIENT::~NORMAL_CLIENT()
+{
+    Stop_Camera();
+    Disconnect_Server();
+    att_MFinfo.attributes->Release();
+    MFShutdown();
+}
+
+/**
+ * @brief Updates the state of the client based on various conditions and flags.
+ * The state machine handles camera connectivity, server connection, and data transmission.
+ */
+void NORMAL_CLIENT::UpdateState()
+{
+    NormalClinetStates nextState = currentState; // Initialize next state to current state
+    DEBUG_LOG("Current State: " + std::to_string(static_cast<int>(currentState)));
+    // State machine implementation using switch-case
+    switch (currentState)
+    {
+    case NormalClinetStates::INIT:
+        // Handle initialization state
+        State_INIT(nextState);
+        break;
+    case NormalClinetStates::NO_CAMERA:
+        // Handle case when camera is not available
+        State_NO_CAMERA(nextState);
+        break;
+    case NormalClinetStates::CAMERA_CONNECTING:
+        // Handle camera connection process
+        State_CAMERA_CONNECTING(nextState);
+        break;
+    case NormalClinetStates::SERVER_CONNECTING:
+        // Handle server connection process
+        State_SERVER_CONNECTING(nextState);
+        break;
+    case NormalClinetStates::INTERNET_AVAILABLE:
+        // Handle internet availability state
+        State_INTERNET_AVAILABLE(nextState);
+        break;
+    case NormalClinetStates::ETHERNET_REMOVED:
+        // Handle physical network disconnection
+        State_ETHERNET_REMOVED(nextState);
+        break;
+    case NormalClinetStates::FRAME_CAPTURING_ENCODING:
+        // Handle frame capture and encoding process
+        State_FRAME_CAPTURING_ENCODING(nextState);
+        break;
+    case NormalClinetStates::SENDING_DATA:
+        // Handle data transmission to server
+        State_SENDING_DATA(nextState);
+        break;
+    }
+    setState(nextState); // Update the current state to the next state
+}
+/**
+ * @brief Handles the camera and server connection tasks.
+ */
+void NORMAL_CLIENT::Task_HandleCameraAndServerConnection()
+{
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    while (1)
+    {
+        if (att_flag_CLINET_PAUSE.load(std::memory_order_relaxed) == UNSET)
+        {
+            UpdateState();
+        }
+    }
+}
+
+/**
+ * @brief Checks and sets the connection flags.
+ */
+void NORMAL_CLIENT::Task_CheckAndSetConnectionFlags()
+{
+    std::vector<std::thread> embeddedThreads;
+    const uint8_t delay = 1000;
+    const auto Check_CameraRemoved_lambda = [&]()
+    {
+        while (1)
+        {
+            this->Check_CameraRemoved();
+            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+        }
+    };
+
+    const auto Check_EthernetRemoved_lambda = [&]()
+    {
+        while (1)
+        {
+            this->Check_EthernetRemoved();
+            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+        }
+    };
+
+    const auto Check_InternetReachable_lambda = [&]()
+    {
+        while (1)
+        {
+            this->Check_InternetReachable();
+            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+        }
+    };
+
+    embeddedThreads.resize(3);
+    embeddedThreads.push_back(std::thread(Check_CameraRemoved_lambda));
+    embeddedThreads.push_back(std::thread(Check_EthernetRemoved_lambda));
+    embeddedThreads.push_back(std::thread(Check_InternetReachable_lambda));
+
+    for (auto &thread : embeddedThreads)
+    {
+        if (thread.joinable())
+        {
+            thread.join();
+        }
+    }
+}
+
+/**
+ * @brief Handles the camera and server connection tasks with control flags.
+ *
+ * @param running Atomic boolean indicating if the task is running.
+ * @param paused Atomic boolean indicating if the task is paused.
+ */
+void NORMAL_CLIENT::Task_HandleCameraAndServerConnection(std::atomic<bool> &running, std::atomic<bool> &paused)
+{
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    while (running.load())
+    {
+        if (paused.load())
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            continue;
+        }
+        if (att_flag_CLINET_PAUSE.load(std::memory_order_relaxed) == UNSET)
+        {
+            UpdateState();
+        }
+    }
+}
+
+/**
+ * @brief Checks and sets the connection flags with control flags.
+ *
+ * @param running Atomic boolean indicating if the task is running.
+ * @param paused Atomic boolean indicating if the task is paused.
+ */
+void NORMAL_CLIENT::Task_CheckAndSetConnectionFlags(std::atomic<bool> &running, std::atomic<bool> &paused)
+{
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    while (running.load())
+    {
+        if (paused.load())
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            continue;
+        }
+        Check_CameraRemoved();
+        Check_EthernetRemoved();
+        Check_InternetReachable();
+        // std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    }
+}

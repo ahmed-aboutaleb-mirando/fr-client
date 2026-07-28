@@ -1,0 +1,5 @@
+var searchData=
+[
+  ['noaction_298',['NoAction',['../classActionManager.html#afb6d0f3d9c795ee5d00c21770a1d7b9f',1,'ActionManager']]],
+  ['normal_5fclient_299',['NORMAL_CLIENT',['../classNORMAL__CLIENT.html#a7741d51d61538725dc86f54ec1f7a105',1,'NORMAL_CLIENT::NORMAL_CLIENT(uint8_t camera_index, uint8_t image_fps, double image_Brightness, double image_Contrast, double image_Saturation, image_resolution_t image_Frame_Resolution, std::string Server_url, std::string Server_DNS, uint16_t lock_screen_wrong_user_threshold, uint16_t lock_screen_no_face_threshold, uint16_t signed_out_spoof_image_threshold, uint16_t error_cable_remove_threshold)'],['../classNORMAL__CLIENT.html#af4acda6a3d4ad9c7827bf1a9a4b935e5',1,'NORMAL_CLIENT::NORMAL_CLIENT(std::string Client_Name, uint8_t camera_index, uint8_t image_fps, double image_Brightness, double image_Contrast, double image_Saturation, image_resolution_t image_Frame_Resolution, std::string Server_url, std::string Server_DNS, uint16_t lock_screen_wrong_user_threshold, uint16_t lock_screen_no_face_threshold, uint16_t signed_out_spoof_image_threshold, uint16_t error_cable_remove_threshold)']]]
+];

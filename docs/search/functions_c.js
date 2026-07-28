@@ -1,0 +1,26 @@
+var searchData=
+[
+  ['send_318',['send',['../classWSClientEndpoint.html#a12a1e720cbd8da608b9f1f592cca7255',1,'WSClientEndpoint']]],
+  ['send_5fmessage_319',['send_message',['../classWSClientEndpoint.html#a60b04b19faf3295326d0ee9eba93f523',1,'WSClientEndpoint']]],
+  ['set_5fimage_320',['Set_Image',['../classCAMERA__MANAGER.html#af774244ccff2f5ce99f96ef7a0322b68',1,'CAMERA_MANAGER']]],
+  ['set_5freceivemessagehandler_321',['set_receiveMessageHandler',['../classWSClientEndpoint.html#a8b2adca6ba0f874a89bbbcb76c744187',1,'WSClientEndpoint']]],
+  ['set_5fsendmessagestrategy_322',['set_sendMessageStrategy',['../classWSClientEndpoint.html#a03841bb95b6cbbedc79f1cc81ee69e22',1,'WSClientEndpoint']]],
+  ['setlockscreennofacethreshold_323',['SetLockScreenNoFaceThreshold',['../classActionManager.html#a7c417d155c066684d607b839aa89724d',1,'ActionManager']]],
+  ['setlockscreenwronguserthreshold_324',['SetLockScreenWrongUserThreshold',['../classActionManager.html#a88ef4e598111ec2ca072567085149711',1,'ActionManager']]],
+  ['setsignedoutspoofimagethreshold_325',['SetSignedOutSpoofImageThreshold',['../classActionManager.html#aaab4e8d08e2ee7df9ee5cabedb5b7df5',1,'ActionManager']]],
+  ['setstate_326',['setState',['../classNORMAL__CLIENT.html#a95de5f0eaf1fc508b122e671bfafffee',1,'NORMAL_CLIENT']]],
+  ['show_5fimage_327',['Show_image',['../classCAMERA__MANAGER.html#a3c3a4e33b2416c339bd3304f44903236',1,'CAMERA_MANAGER']]],
+  ['show_5fvideo_328',['Show_video',['../classCAMERA__MANAGER.html#a0414f061cbf49063a9ca8f2d7ad9d7f8',1,'CAMERA_MANAGER']]],
+  ['specific_5fconvert_5fto_5fstringmessage_329',['specific_convert_to_StringMessage',['../classMapSendMessageStrategy.html#af9367d0c26ab4398db665a4482998999',1,'MapSendMessageStrategy::specific_convert_to_StringMessage()'],['../classStringSendMessageStrategy.html#ad0f50f2c95e116e431854238c48ebf39',1,'StringSendMessageStrategy::specific_convert_to_StringMessage()'],['../classGenericSendMessageStrategy.html#a8178bae939720af746175d48fefdbf4e',1,'GenericSendMessageStrategy::specific_convert_to_StringMessage()']]],
+  ['start_5fcamera_330',['Start_Camera',['../classCAMERA__MANAGER.html#a9d705703207e28860a24bdf0f95cf224',1,'CAMERA_MANAGER']]],
+  ['state_5fcamera_5fconnecting_331',['State_CAMERA_CONNECTING',['../classNORMAL__CLIENT.html#ae459f387c86b8b15d785dd3623f3944a',1,'NORMAL_CLIENT']]],
+  ['state_5fethernet_5fremoved_332',['State_ETHERNET_REMOVED',['../classNORMAL__CLIENT.html#ad1600cb186ad193fe051806471541978',1,'NORMAL_CLIENT']]],
+  ['state_5fframe_5fcapturing_5fencoding_333',['State_FRAME_CAPTURING_ENCODING',['../classNORMAL__CLIENT.html#a1e7594a934f3f1de14b9c17880a46a2e',1,'NORMAL_CLIENT']]],
+  ['state_5finit_334',['State_INIT',['../classNORMAL__CLIENT.html#abab2b7fdda5cd661ff3e4525310d96de',1,'NORMAL_CLIENT']]],
+  ['state_5finternet_5favailable_335',['State_INTERNET_AVAILABLE',['../classNORMAL__CLIENT.html#a0940b98524067f016ede49a9c7d287cf',1,'NORMAL_CLIENT']]],
+  ['state_5fno_5fcamera_336',['State_NO_CAMERA',['../classNORMAL__CLIENT.html#a3073515538b684a9f738f41952801da4',1,'NORMAL_CLIENT']]],
+  ['state_5fsending_5fdata_337',['State_SENDING_DATA',['../classNORMAL__CLIENT.html#a5948770f51af8bc0924281195b30b315',1,'NORMAL_CLIENT']]],
+  ['state_5fserver_5fconnecting_338',['State_SERVER_CONNECTING',['../classNORMAL__CLIENT.html#a4febdeeb7725f1372c82ded011e08f47',1,'NORMAL_CLIENT']]],
+  ['state_5fsystem_5fpause_339',['State_SYSTEM_PAUSE',['../classNORMAL__CLIENT.html#a3ad27c4d5fb1277b7fd86595f0655f68',1,'NORMAL_CLIENT']]],
+  ['stop_5fcamera_340',['Stop_Camera',['../classCAMERA__MANAGER.html#a4c4593f433b4f81ffe61e5cce0950ea7',1,'CAMERA_MANAGER']]]
+];

@@ -1,0 +1,9 @@
+Models*/
+__*/
+*.zip
+*.backup
+build/
+.vs*/
+test/
+*_env/
+Doxyfile*

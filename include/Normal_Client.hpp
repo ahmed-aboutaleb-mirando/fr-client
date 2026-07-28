@@ -1,0 +1,348 @@
+﻿/**
+ * @file Normal_Client.hpp
+ * @brief Main client class for Face Recognition Object Detection system
+ * @author Mirando Team
+ * @version 1.0
+ * @date 2025
+ *
+ * This file contains the NORMAL_CLIENT class which serves as the main controller
+ * for the face recognition and object detection system. It manages camera operations,
+ * WebSocket communications, and system actions based on recognition results.
+ */
+
+#pragma once
+#ifdef _WIN32
+#include <winsock2.h>
+#include <windows.h>
+#include <iphlpapi.h>
+#include <wininet.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfobjects.h>
+#include <wtsapi32.h>
+#endif
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <thread>
+#include <chrono>
+#include <opencv2/core/utils/logger.hpp>
+#include <opencv2/opencv.hpp>
+#include "Datatypes.hpp"
+#include "Config.hpp"
+#include "CamerManager.hpp"
+#include "WSClientEndpoint.hpp"
+#include "MapSendMessageStrategy.hpp"
+#include "StringSendMessageStrategy.hpp"
+#include "ActionManager.hpp"
+#define __CONNECTION_ERROR_CODE 4000
+/**
+ * @class NORMAL_CLIENT
+ * @brief Main client class that orchestrates face recognition and object detection operations
+ *
+ * This class inherits from CAMERA_MANAGER, WSClientEndpoint, and ActionManager to provide
+ * a complete solution for face recognition systems. It implements a state machine to manage
+ * different operational states and handles real-time video processing, server communication,
+ * and system security actions.
+ *
+ * Key Features:
+ * - Real-time camera feed processing
+ * - WebSocket-based server communication
+ * - Automated system actions (lock screen, sign out, etc.)
+ * - Network connectivity monitoring
+ * - Multi-threaded operation for improved performance
+ *
+ * @see CAMERA_MANAGER
+ * @see WSClientEndpoint
+ * @see ActionManager
+ */
+class NORMAL_CLIENT : private CAMERA_MANAGER, private WSClientEndpoint, private ActionManager
+{
+    /**
+     * @brief Structure for network adapter information
+     * @details Used on Windows systems to store adapter configuration data
+     */
+    typedef struct adapter_info
+    {
+        ULONG dwSize;   ///< Size of the adapter information structure
+        ULONG dwRetVal; ///< Return value from adapter queries
+    } adapter_info_t;
+
+    /**
+     * @brief Structure for Media Foundation information
+     * @details Contains Windows Media Foundation objects for camera enumeration and management
+     */
+    typedef struct MF_info
+    {
+        IMFAttributes *attributes; ///< Media Foundation attributes for device configuration
+        IMFActivate **devices;     ///< Array of activated Media Foundation devices
+        UINT32 deviceCount;        ///< Number of detected devices
+    } MF_info_t;
+
+    /**
+     * @brief Enumeration of client operational states
+     * @details Defines the finite state machine states for the Normal Client operation
+     */
+    enum class NormalClinetStates : uint8_t
+    {
+        INIT = 0,                 ///< Initial state - system startup
+        CAMERA_CONNECTING,        ///< Attempting to establish camera connection
+        NO_CAMERA,                ///< No camera available or connection failed
+        SERVER_CONNECTING,        ///< Attempting to connect to the server
+        INTERNET_AVAILABLE,       ///< Internet connection established
+        ETHERNET_REMOVED,         ///< Ethernet cable disconnected
+        FRAME_CAPTURING_ENCODING, ///< Capturing and encoding video frames
+        SENDING_DATA,             ///< Transmitting data to server
+        SYSTEM_PAUSE              ///< System is paused/suspended
+    };
+
+private:
+    // Configuration and data members
+    std::string att_Server_DNS;                           ///< Domain name server address for the server
+    MapSendMessageStrategy<std::string> att_sendstrategy; ///< Strategy for sending map-based messages
+    std::map<std::string, std::string> att_sending_data;  ///< Data buffer for outgoing messages
+    std::string att_encoding_capture_frame;               ///< Base64 encoded captured frame data
+
+    // System status flags (atomic for thread safety)
+    std::atomic<flag_status_t> att_flag_INTERNET_AVAILABLE;     ///< Internet connectivity status flag
+    std::atomic<flag_status_t> att_flag_ETHERNET_CABLE_REMOVED; ///< Ethernet cable connection status flag
+    std::atomic<flag_status_t> att_flag_CAMERA_NOT_AVALBLE;     ///< Camera availability status flag
+    std::atomic<flag_status_t> att_flag_CLINET_PAUSE;           ///< Client pause/resume status flag
+
+    // System information structures
+    adapter_info_t att_AdapterAddresses; ///< Network adapter information
+    MF_info_t att_MFinfo;                ///< Media Foundation device information
+    NormalClinetStates currentState;     ///< Current state of the finite state machine
+
+private:
+    /**
+     * @brief Handles client pause requests
+     * @return fun_status_t Operation status
+     * @see ActionManager::ReasonPauseClient()
+     */
+    fun_status_t ReasonPauseClient() override;
+
+    /**
+     * @brief Handles client resume requests
+     * @return fun_status_t Operation status
+     * @see ActionManager::ReasonResumeClient()
+     */
+    fun_status_t ReasonResumeClient() override;
+
+    /**
+     * @brief WebSocket connection close handler
+     * @param ws_client Pointer to the WebSocket client
+     * @param ws_hdl WebSocket connection handle
+     * @see WSClientEndpoint::on_close()
+     */
+    virtual void on_close(client *ws_client, websocketpp::connection_hdl ws_hdl) override;
+
+    /**
+     * @brief Retrieves the client's unique identifier name
+     * @return std::string Client name/identifier
+     */
+    std::string GetClientName();
+
+    /**
+     * @brief Monitors internet connectivity status
+     * @details Periodically checks if internet connection is available
+     */
+    void Check_InternetReachable();
+
+    /**
+     * @brief Monitors camera connection status
+     * @details Checks if camera device is still connected and functional
+     */
+    void Check_CameraRemoved();
+
+    /**
+     * @brief Monitors ethernet cable connection
+     * @details Checks physical ethernet connection status
+     */
+    void Check_EthernetRemoved();
+
+    /**
+     * @brief Converts action and reason to a formatted message string
+     * @param action The action type to be performed
+     * @param reason The reason for the action
+     * @return std::string Formatted message string
+     */
+    std::string __ActionReason2String_message(action_t action, reasons_t reason);
+
+    /**
+     * @brief Initializes Windows Media Foundation for camera operations
+     * @return fun_status_t Initialization status
+     * @note Windows-specific function for camera enumeration
+     */
+    fun_status_t Init_Media_Foundation();
+
+    /**
+     * @brief Sets the current state of the finite state machine
+     * @param newState The new state to transition to
+     */
+    void setState(NormalClinetStates newState);
+
+    /**
+     * @brief Updates the state machine and processes state transitions
+     * @details Main state machine processing function that handles state logic
+     */
+    void UpdateState();
+
+    // State Machine Methods
+    /**
+     * @brief Handles INIT state operations
+     * @param nextState Reference to store the next state to transition to
+     */
+    void State_INIT(NormalClinetStates &nextState);
+
+    /**
+     * @brief Handles CAMERA_CONNECTING state operations
+     * @param nextState Reference to store the next state to transition to
+     */
+    void State_CAMERA_CONNECTING(NormalClinetStates &nextState);
+
+    /**
+     * @brief Handles NO_CAMERA state operations
+     * @param nextState Reference to store the next state to transition to
+     */
+    void State_NO_CAMERA(NormalClinetStates &nextState);
+
+    /**
+     * @brief Handles SERVER_CONNECTING state operations
+     * @param nextState Reference to store the next state to transition to
+     */
+    void State_SERVER_CONNECTING(NormalClinetStates &nextState);
+
+    /**
+     * @brief Handles INTERNET_AVAILABLE state operations
+     * @param nextState Reference to store the next state to transition to
+     */
+    void State_INTERNET_AVAILABLE(NormalClinetStates &nextState);
+
+    /**
+     * @brief Handles ETHERNET_REMOVED state operations
+     * @param nextState Reference to store the next state to transition to
+     */
+    void State_ETHERNET_REMOVED(NormalClinetStates &nextState);
+
+    /**
+     * @brief Handles FRAME_CAPTURING_ENCODING state operations
+     * @param nextState Reference to store the next state to transition to
+     */
+    void State_FRAME_CAPTURING_ENCODING(NormalClinetStates &nextState);
+
+    /**
+     * @brief Handles SENDING_DATA state operations
+     * @param nextState Reference to store the next state to transition to
+     */
+    void State_SENDING_DATA(NormalClinetStates &nextState);
+
+    /**
+     * @brief Handles SYSTEM_PAUSE state operations
+     * @param nextState Reference to store the next state to transition to
+     */
+    void State_SYSTEM_PAUSE(NormalClinetStates &nextState);
+
+public:
+    /**
+     * @brief Constructor for NORMAL_CLIENT with basic configuration
+     * @param camera_index Index/ID of the camera to be used
+     * @param image_fps Frames per second for video capture
+     * @param image_Brightness Brightness level for camera settings
+     * @param image_Contrast Contrast level for camera settings
+     * @param image_Saturation Saturation level for camera settings
+     * @param image_Frame_Resolution Resolution setting for captured frames
+     * @param Server_url WebSocket server URL for connection
+     * @param Server_DNS DNS address of the server
+     * @param lock_screen_wrong_user_threshold Threshold for wrong user detection
+     * @param lock_screen_no_face_threshold Threshold for no face detection
+     * @param signed_out_spoof_image_threshold Threshold for spoof image detection
+     * @param error_cable_remove_threshold Threshold for cable removal detection
+     */
+    NORMAL_CLIENT(
+        // Camera Properties
+        uint8_t camera_index,
+        uint8_t image_fps,
+        double image_Brightness,
+        double image_Contrast,
+        double image_Saturation,
+        image_resolution_t image_Frame_Resolution,
+        // WebSocket Properties
+        std::string Server_url,
+        std::string Server_DNS,
+        // Thresholds
+        uint16_t lock_screen_wrong_user_threshold,
+        uint16_t lock_screen_no_face_threshold,
+        uint16_t signed_out_spoof_image_threshold,
+        uint16_t error_cable_remove_threshold);
+
+    /**
+     * @brief Constructor for NORMAL_CLIENT with custom client name
+     * @param Client_Name Custom name identifier for this client instance
+     * @param camera_index Index/ID of the camera to be used
+     * @param image_fps Frames per second for video capture
+     * @param image_Brightness Brightness level for camera settings
+     * @param image_Contrast Contrast level for camera settings
+     * @param image_Saturation Saturation level for camera settings
+     * @param image_Frame_Resolution Resolution setting for captured frames
+     * @param Server_url WebSocket server URL for connection
+     * @param Server_DNS DNS address of the server
+     * @param lock_screen_wrong_user_threshold Threshold for wrong user detection
+     * @param lock_screen_no_face_threshold Threshold for no face detection
+     * @param signed_out_spoof_image_threshold Threshold for spoof image detection
+     * @param error_cable_remove_threshold Threshold for cable removal detection
+     */
+    NORMAL_CLIENT(
+        std::string Client_Name,
+        // Camera Properties
+        uint8_t camera_index,
+        uint8_t image_fps,
+        double image_Brightness,
+        double image_Contrast,
+        double image_Saturation,
+        image_resolution_t image_Frame_Resolution,
+        // WebSocket Properties
+        std::string Server_url,
+        std::string Server_DNS,
+        // Thresholds
+        uint16_t lock_screen_wrong_user_threshold,
+        uint16_t lock_screen_no_face_threshold,
+        uint16_t signed_out_spoof_image_threshold,
+        uint16_t error_cable_remove_threshold);
+
+    /**
+     * @brief Destructor for NORMAL_CLIENT
+     * @details Cleans up resources and ensures proper shutdown of threads and connections
+     */
+    ~NORMAL_CLIENT();
+
+    /**
+     * @brief Main task for handling camera operations and server connections
+     * @details Runs the state machine loop and manages camera/server communication
+     * This method runs indefinitely until the client is terminated
+     */
+    void Task_HandleCameraAndServerConnection();
+
+    /**
+     * @brief Task for monitoring and setting connection status flags
+     * @details Continuously monitors internet, ethernet, and camera connection status
+     * Updates atomic flags that are used by other parts of the system
+     */
+    void Task_CheckAndSetConnectionFlags();
+
+    /**
+     * @brief Thread-safe version of camera and server connection handling
+     * @param running Reference to atomic boolean controlling thread execution
+     * @param paused Reference to atomic boolean controlling thread pause state
+     * @details This version allows external control of the thread's running and pause state
+     */
+    void Task_HandleCameraAndServerConnection(std::atomic<bool> &running, std::atomic<bool> &paused);
+
+    /**
+     * @brief Thread-safe version of connection flag monitoring
+     * @param running Reference to atomic boolean controlling thread execution
+     * @param paused Reference to atomic boolean controlling thread pause state
+     * @details This version allows external control of the thread's running and pause state
+     */
+    void Task_CheckAndSetConnectionFlags(std::atomic<bool> &running, std::atomic<bool> &paused);
+};
