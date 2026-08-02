@@ -14,7 +14,7 @@
 #include "Datatypes.hpp"
 
 // Server Configuration
-#define SERVER_ADDRESS std::string("192.168.1.24:8000") ///< Default server IP address (empty for local testing)
+#define SERVER_ADDRESS std::string("46.46.46.100:8000") ///< Default server IP address (empty for local testing)
 #define DEFAULT_SERVER_DNS std::string("0.0.0.0")       ///< Default DNS server address
 
 // Camera Configuration

@@ -1,9 +1,16 @@
+# Visual Studio
+.vs/
+.vscode/
+
+# Build output
+build/
+out/
+
+# Existing ignores
 Models*/
 __*/
 *.zip
 *.backup
-build/
-.vs*/
 test/
 *_env/
 Doxyfile*

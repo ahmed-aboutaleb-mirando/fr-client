@@ -62,10 +62,7 @@ void NORMAL_CLIENT::State_CAMERA_CONNECTING(NormalClinetStates &nextState)
     }
     else if (att_flag_ETHERNET_CABLE_REMOVED.load(std::memory_order_relaxed) == SET)
     {
-        // Physical connection lost - handle ethernet disconnection
-        DEBUG_LOG("Transition to ETHERNET_REMOVED: Ethernet cable is removed.");
-        Stop_Camera();
-        Disconnect_Server(__CONNECTION_ERROR_CODE, __ActionReason2String_message(ACTION_ERROR, REASON_CABLE_REMOVE));
+        DEBUG_LOG("Ethernet cable removed. Waiting...");
         nextState = NormalClinetStates::ETHERNET_REMOVED;
     }
     else if (Get_CameraStatuse() == CAMERA_CLOSE)
@@ -114,27 +111,27 @@ void NORMAL_CLIENT::State_NO_CAMERA(NormalClinetStates &nextState)
 void NORMAL_CLIENT::State_SERVER_CONNECTING(NormalClinetStates &nextState)
 {
     DEBUG_LOG("Current State: SERVER_CONNECTING");
-    if (att_flag_ETHERNET_CABLE_REMOVED.load(std::memory_order_relaxed) == SET)
-    {
-        // Physical connection lost - handle ethernet disconnection
-        DEBUG_LOG("Transition to ETHERNET_REMOVED: Ethernet cable is removed.");
-        Disconnect_Server(__CONNECTION_ERROR_CODE, __ActionReason2String_message(ACTION_ERROR, REASON_CAMERA_NOT_ATTACH));
-        Stop_Camera();
-        nextState = NormalClinetStates::ETHERNET_REMOVED;
-    }
-    else if (att_flag_INTERNET_AVAILABLE.load(std::memory_order_relaxed) == SET)
+    if (att_flag_INTERNET_AVAILABLE.load(std::memory_order_relaxed) == SET)
     {
         // // Internet connection needs to be established first
-        // // DEBUG_LOG("Transition to INTERNET_AVAILABLE: Internet is available.");
-        // // Disconnect_Server(__CONNECTION_ERROR_CODE, __ActionReason2String_message(ACTION_ERROR, REASON_CONNECT_TO_INTERNET));
-        // nextState = NormalClinetStates::INTERNET_AVAILABLE;
+        DEBUG_LOG("Transition to INTERNET_AVAILABLE: Internet is available.");
+        Disconnect_Server(__CONNECTION_ERROR_CODE, __ActionReason2String_message(ACTION_ERROR, REASON_CONNECT_TO_INTERNET));
+        nextState = NormalClinetStates::INTERNET_AVAILABLE;
+    }
+    else if (att_flag_ETHERNET_CABLE_REMOVED.load(std::memory_order_relaxed) == SET)
+    {
+        DEBUG_LOG("Ethernet cable removed. Waiting for reconnection...");
+        nextState = NormalClinetStates::ETHERNET_REMOVED;
     }
     else if (Get_ConnectionStatuse() == CONNECTION_FAIL || Get_ConnectionStatuse() == CONNECTION_CLOSE)
     {
-        // Connection attempt failed - retry camera connection
-        DEBUG_LOG("Transition to CAMERA_CONNECTING: Connection status is FAIL/CLOSE.");
-        TakeDecisionAction(__ActionReason2String_message(ACTION_WARNING, REASON_CANNOT_CONNECT_TO_SERVER));
-        nextState = NormalClinetStates::CAMERA_CONNECTING;
+        // // Connection attempt failed - retry camera connection
+        // DEBUG_LOG("Transition to CAMERA_CONNECTING: Connection status is FAIL/CLOSE.");
+        // TakeDecisionAction(__ActionReason2String_message(ACTION_WARNING, REASON_CANNOT_CONNECT_TO_SERVER));
+        // nextState = NormalClinetStates::CAMERA_CONNECTING;
+        DEBUG_LOG("Connection failed or closed. Retrying to connect...");
+        Connect_Server();
+        nextState = NormalClinetStates::SERVER_CONNECTING;
     }
     else if (Get_ConnectionStatuse() == CONNECTION_OPEN)
     {
@@ -174,11 +171,16 @@ void NORMAL_CLIENT::State_INTERNET_AVAILABLE(NormalClinetStates &nextState)
 void NORMAL_CLIENT::State_ETHERNET_REMOVED(NormalClinetStates &nextState)
 {
     DEBUG_LOG("Current State: ETHERNET_REMOVED");
-    if (att_flag_ETHERNET_CABLE_REMOVED.load(std::memory_order_relaxed) == SET)
+    if (att_flag_INTERNET_AVAILABLE.load(std::memory_order_relaxed) == SET)
     {
-        // Cable still disconnected - stay in current state
-        DEBUG_LOG("Remaining in ETHERNET_REMOVED: Ethernet cable is still removed.");
-        TakeDecisionAction(__ActionReason2String_message(ACTION_ERROR, REASON_CABLE_REMOVE));
+        // Internet connection needs to be established first
+        DEBUG_LOG("Transition to INTERNET_AVAILABLE: Internet is available.");
+        Disconnect_Server(__CONNECTION_ERROR_CODE, __ActionReason2String_message(ACTION_ERROR, REASON_CONNECT_TO_INTERNET));
+        nextState = NormalClinetStates::INTERNET_AVAILABLE;
+    }
+    else if (att_flag_ETHERNET_CABLE_REMOVED.load(std::memory_order_relaxed) == SET)
+    {
+        DEBUG_LOG("Ethernet removed during sending. Stopping camera and waiting...");
         nextState = NormalClinetStates::ETHERNET_REMOVED;
     }
     else if (att_flag_ETHERNET_CABLE_REMOVED.load(std::memory_order_relaxed) == UNSET)
@@ -238,20 +240,18 @@ void NORMAL_CLIENT::State_FRAME_CAPTURING_ENCODING(NormalClinetStates &nextState
 void NORMAL_CLIENT::State_SENDING_DATA(NormalClinetStates &nextState)
 {
     DEBUG_LOG("Current State: SENDING_DATA");
-    if (att_flag_ETHERNET_CABLE_REMOVED.load(std::memory_order_relaxed) == SET)
-    {
-        // Physical connection lost - handle ethernet disconnection
-        DEBUG_LOG("Transition to ETHERNET_REMOVED: Ethernet cable is removed.");
-        Disconnect_Server(__CONNECTION_ERROR_CODE, __ActionReason2String_message(ACTION_ERROR, REASON_CABLE_REMOVE));
-        Stop_Camera();
-        nextState = NormalClinetStates::ETHERNET_REMOVED;
-    }
-    else if (att_flag_INTERNET_AVAILABLE.load(std::memory_order_relaxed) == SET)
+    if (att_flag_INTERNET_AVAILABLE.load(std::memory_order_relaxed) == SET)
     {
         // Internet connection needs attention
         DEBUG_LOG("Transition to INTERNET_AVAILABLE: Internet is available.");
         Disconnect_Server(__CONNECTION_ERROR_CODE, __ActionReason2String_message(ACTION_ERROR, REASON_CONNECT_TO_INTERNET)); //
         nextState = NormalClinetStates::INTERNET_AVAILABLE;
+    }
+    else if (att_flag_ETHERNET_CABLE_REMOVED.load(std::memory_order_relaxed) == SET)
+    {
+        // Physical connection lost - handle ethernet disconnection
+        DEBUG_LOG("Transition to ETHERNET_REMOVED: Ethernet cable is removed.");
+        nextState = NormalClinetStates::ETHERNET_REMOVED;
     }
     else
     {
