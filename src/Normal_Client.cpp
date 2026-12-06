@@ -133,11 +133,24 @@ void NORMAL_CLIENT::Check_CameraRemoved()
     {
         // Handle failure to enumerate devices
         std::cerr << "Failed to enumerate video capture devices!" << std::endl;
-        att_MFinfo.attributes->Release();
+        if (att_MFinfo.attributes != nullptr)
+        {
+            att_MFinfo.attributes->Release();
+            att_MFinfo.attributes = nullptr;
+        }
         MFShutdown();
         Init_Media_Foundation();
         return;
     }
+    // Only the count is needed: release every device and free the array
+    // returned by MFEnumDeviceSources, otherwise each poll leaks them.
+    for (UINT32 i = 0; i < att_MFinfo.deviceCount; ++i)
+    {
+        att_MFinfo.devices[i]->Release();
+    }
+    CoTaskMemFree(att_MFinfo.devices);
+    att_MFinfo.devices = nullptr;
+
     if (att_MFinfo.deviceCount == 0)
     {
         DEBUG_LOG("******************Check Camera Removed*********************");
@@ -162,20 +175,20 @@ void NORMAL_CLIENT::Check_EthernetRemoved()
     sockaddr_in *ipv4 = nullptr;
     ULONG dwSize = 0;
     ULONG dwRetVal = 0;
-    // First call to GetAdaptersInfo to get the necessary buffer size
-    dwRetVal = GetAdaptersAddresses(AF_UNSPEC, 0, nullptr, nullptr, &dwSize);
+    // First call to get the necessary buffer size (same flags as the real call below)
+    dwRetVal = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_INCLUDE_GATEWAYS, nullptr, nullptr, &dwSize);
     if (dwRetVal != ERROR_BUFFER_OVERFLOW)
     {
         DEBUG_LOG("GetAdaptersAddresses failed with error: " + std::to_string(dwRetVal));
         return;
     }
-    // Allocate buffer for adapter information using unique_ptr
+    // Allocate buffer for adapter information; unique_ptr frees it on every return path.
+    // Do NOT call release() on it: that drops ownership without freeing and leaks the buffer.
     auto pAdapterAddresses = std::unique_ptr<IP_ADAPTER_ADDRESSES, decltype(&::free)>{
         (IP_ADAPTER_ADDRESSES *)malloc(dwSize), ::free};
     if (!pAdapterAddresses)
     {
         DEBUG_LOG("Memory allocation failed for IP_ADAPTER_ADDRESSES");
-        pAdapterAddresses.release();
         return;
     }
     // Get the adapter information
@@ -222,7 +235,6 @@ void NORMAL_CLIENT::Check_EthernetRemoved()
     {
         DEBUG_LOG("GetAdaptersAddresses failed with error: " + std::to_string(dwRetVal));
     }
-    pAdapterAddresses.release();
 }
 
 /**
@@ -252,15 +264,16 @@ fun_status_t NORMAL_CLIENT::Init_Media_Foundation()
     if (FAILED(hr))
     {
         std::cerr << "Failed to initialize Media Foundation!" << std::endl;
-        local_function_status = FUN_ERROR;
+        return FUN_ERROR;
     }
     // Create an attribute store for device enumeration
     hr = MFCreateAttributes(&att_MFinfo.attributes, 1);
     if (FAILED(hr))
     {
         std::cerr << "Failed to create Media Foundation attributes!" << std::endl;
+        att_MFinfo.attributes = nullptr;
         MFShutdown();
-        local_function_status = FUN_ERROR;
+        return FUN_ERROR;
     }
 
     // Specify that we want to enumerate video capture devices
@@ -269,6 +282,7 @@ fun_status_t NORMAL_CLIENT::Init_Media_Foundation()
     {
         std::cerr << "Failed to set device enumeration filter!" << std::endl;
         att_MFinfo.attributes->Release();
+        att_MFinfo.attributes = nullptr;
         MFShutdown();
         local_function_status = FUN_ERROR;
     }
@@ -400,7 +414,11 @@ NORMAL_CLIENT::~NORMAL_CLIENT()
 {
     Stop_Camera();
     Disconnect_Server();
-    att_MFinfo.attributes->Release();
+    if (att_MFinfo.attributes != nullptr)
+    {
+        att_MFinfo.attributes->Release();
+        att_MFinfo.attributes = nullptr;
+    }
     MFShutdown();
 }
 
@@ -461,6 +479,12 @@ void NORMAL_CLIENT::Task_HandleCameraAndServerConnection()
         if (att_flag_CLINET_PAUSE.load(std::memory_order_relaxed) == UNSET)
         {
             UpdateState();
+            // Several states loop without blocking; yield so the thread does not spin a full core.
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        else
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     }
 }
@@ -471,13 +495,14 @@ void NORMAL_CLIENT::Task_HandleCameraAndServerConnection()
 void NORMAL_CLIENT::Task_CheckAndSetConnectionFlags()
 {
     std::vector<std::thread> embeddedThreads;
-    const uint8_t delay = 1000;
+    // Was `const uint8_t delay = 1000;`, which silently truncates to 232 ms.
+    const std::chrono::milliseconds delay(1000);
     const auto Check_CameraRemoved_lambda = [&]()
     {
         while (1)
         {
             this->Check_CameraRemoved();
-            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+            std::this_thread::sleep_for(delay);
         }
     };
 
@@ -486,7 +511,7 @@ void NORMAL_CLIENT::Task_CheckAndSetConnectionFlags()
         while (1)
         {
             this->Check_EthernetRemoved();
-            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+            std::this_thread::sleep_for(delay);
         }
     };
 
@@ -495,11 +520,11 @@ void NORMAL_CLIENT::Task_CheckAndSetConnectionFlags()
         while (1)
         {
             this->Check_InternetReachable();
-            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+            std::this_thread::sleep_for(delay);
         }
     };
 
-    embeddedThreads.resize(3);
+    embeddedThreads.reserve(3);
     embeddedThreads.push_back(std::thread(Check_CameraRemoved_lambda));
     embeddedThreads.push_back(std::thread(Check_EthernetRemoved_lambda));
     embeddedThreads.push_back(std::thread(Check_InternetReachable_lambda));
@@ -532,6 +557,11 @@ void NORMAL_CLIENT::Task_HandleCameraAndServerConnection(std::atomic<bool> &runn
         if (att_flag_CLINET_PAUSE.load(std::memory_order_relaxed) == UNSET)
         {
             UpdateState();
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        else
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     }
 }
@@ -555,6 +585,6 @@ void NORMAL_CLIENT::Task_CheckAndSetConnectionFlags(std::atomic<bool> &running, 
         Check_CameraRemoved();
         Check_EthernetRemoved();
         Check_InternetReachable();
-        // std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
     }
 }

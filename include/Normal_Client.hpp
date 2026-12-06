@@ -111,7 +111,7 @@ private:
 
     // System information structures
     adapter_info_t att_AdapterAddresses; ///< Network adapter information
-    MF_info_t att_MFinfo;                ///< Media Foundation device information
+    MF_info_t att_MFinfo = {nullptr, nullptr, 0}; ///< Media Foundation device information
     NormalClinetStates currentState;     ///< Current state of the finite state machine
 
 private:

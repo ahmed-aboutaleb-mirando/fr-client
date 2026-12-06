@@ -7,6 +7,7 @@
  */
 
 #include "Datatypes.hpp"
+#include <mutex>
 
 /**
  * @class ActionManager
@@ -28,6 +29,10 @@ private:
     uint16_t att_lock_screen_no_face_accumulated;
     uint16_t att_signed_out_spoof_image_accumulated;
     uint16_t att_error_cable_remove_accumulated;
+
+    /// Serializes TakeDecisionAction: it is called from both the WebSocket (ASIO) thread
+    /// and the state-machine thread, and updates the counters above.
+    std::mutex att_action_mutex;
 
 
 protected:

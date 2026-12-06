@@ -19,10 +19,10 @@ class WSClientEndpoint
 private:
     client att_client_endpoint; ///< WebSocket++ client instance
     websocketpp::lib::shared_ptr<websocketpp::lib::thread> att_client_thread; ///< Thread managing the WebSocket connection
-    connection_status_t att_connection_statuse; ///< Current connection status
+    std::atomic<connection_status_t> att_connection_statuse; ///< Current connection status (written by the ASIO thread, read by the state machine)
     std::string att_server_url; ///< Server URL for the WebSocket connection
     std::string att_received_message;
-    receive_status_t att_received_flag;
+    std::atomic<receive_status_t> att_received_flag;
     client::connection_ptr att_connection; ///< Connection pointer for the WebSocket
     websocketpp::connection_hdl att_connection_hdl; ///< Connection handle for WebSocket operations
     ISendMessageStrategy *att_SendMessageStrategy; ///< Strategy for sending messages in a specific format

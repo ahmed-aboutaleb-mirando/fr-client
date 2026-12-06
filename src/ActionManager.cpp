@@ -61,27 +61,41 @@ ActionManager::ActionManager(uint16_t lock_screen_wrong_user_threshold, uint16_t
 fun_status_t ActionManager::TakeDecisionAction(std::string action_message)
 {
     fun_status_t local_fun_statuse = FUN_OK;
-    // Parse the JSON action message
-    nlohmann::json action_message_json = nlohmann::json::parse(action_message);
+    std::lock_guard<std::mutex> lock(att_action_mutex);
+    action_t action;
+    reasons_t reason;
+    try
+    {
+        // Parse the JSON action message; a malformed message must not take down the
+        // WebSocket event-loop thread with an uncaught exception.
+        nlohmann::json action_message_json = nlohmann::json::parse(action_message);
+        action = (action_t)action_message_json.at("action").get<int>();
+        reason = (reasons_t)action_message_json.at("reason").get<int>();
+    }
+    catch (const nlohmann::json::exception &e)
+    {
+        DEBUG_LOG(std::string("Ignoring malformed action message: ") + e.what());
+        return FUN_ERROR;
+    }
     DEBUG_LOG("new action received");
 
     // Determine the action type and call the corresponding method
-    switch ((action_t)action_message_json["action"])
+    switch (action)
     {
     case actions::ACTION_LOCK_SCREEN:
-        local_fun_statuse = ActionLockScreen((reasons_t)action_message_json["reason"]);
+        local_fun_statuse = ActionLockScreen(reason);
         break;
     case actions::ACTION_SIGN_OUT:
-        local_fun_statuse = ActionSignedOut((reasons_t)action_message_json["reason"]);
+        local_fun_statuse = ActionSignedOut(reason);
         break;
     case actions::ACTION_WARNING:
-        local_fun_statuse = ActionWarning((reasons_t)action_message_json["reason"]);
+        local_fun_statuse = ActionWarning(reason);
         break;
     case actions::ACTION_ERROR:
-        local_fun_statuse = ActionError((reasons_t)action_message_json["reason"]);
+        local_fun_statuse = ActionError(reason);
         break;
     case actions::NO_ACTION:
-        local_fun_statuse = NoAction((reasons_t)action_message_json["reason"]);
+        local_fun_statuse = NoAction(reason);
         break;
     default:
         local_fun_statuse = FUN_ERROR;

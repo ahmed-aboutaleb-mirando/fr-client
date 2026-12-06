@@ -197,11 +197,11 @@ void WSClientEndpoint::Connect_Server()
 
         // Get a connection instance for the given URL
         att_connection = att_client_endpoint.get_connection(att_server_url, err_code);
-        // Store the connection handle for future operations
-        att_connection_hdl = att_connection->get_handle();
 
-        if (!err_code)
+        if (!err_code && att_connection)
         {
+            // Store the connection handle for future operations
+            att_connection_hdl = att_connection->get_handle();
             // Bind the open event handler
             att_connection->set_open_handler(websocketpp::lib::bind(&WSClientEndpoint::on_open, this, &att_client_endpoint, websocketpp::lib::placeholders::_1));
             // Bind the close event handler
@@ -222,14 +222,8 @@ void WSClientEndpoint::Disconnect_Server(uint16_t code, const std::string &reaso
     // Create an error code object for capturing potential errors
     websocketpp::lib::error_code err_code;
     att_client_endpoint.close(att_connection_hdl, code, reason, err_code);
-    if (err_code)
-    {
-        att_connection_statuse = CONNECTION_CLOSE;
-    }
-    else
-    {
-        att_connection_statuse = CONNECTION_FAIL;
-    }
+    // Whether close() succeeded or the connection was already gone, it is closed now.
+    att_connection_statuse = CONNECTION_CLOSE;
 }
 
 /**
