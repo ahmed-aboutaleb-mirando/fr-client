@@ -21,8 +21,8 @@
 #define CAMERA_INDEX (uint8_t)0 ///< Default camera index (0 = primary camera)
 
 // Detection Thresholds
-#define WRONG_USER_THRESHOLD (uint16_t)30   ///< Number of wrong user detections before action
-#define NO_FACE_THRESHOLD (uint16_t)8       ///< Number of no-face detections before action
+#define WRONG_USER_THRESHOLD (uint16_t)15   ///< Number of wrong user detections before action
+#define NO_FACE_THRESHOLD (uint16_t)4       ///< Number of no-face detections before action
 #define SPOOF_IMAGE_THRESHOLD (uint16_t)30  ///< Number of spoof detections before action
 #define CABLE_REMOVED_THRESHOLD (uint16_t)5 ///< Number of cable removal detections before action
 
