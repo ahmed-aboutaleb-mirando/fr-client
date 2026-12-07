@@ -51,10 +51,16 @@ private:
 
     /* Local-fault countdown: a local fault (internet, cable, server, camera) found by this
      * client shows a countdown popup; when it reaches zero the fault's action (sign out or
-     * lock) runs. It is cancelled once every active fault has cleared (ClearFault).
+     * lock) runs. It is cancelled once every active fault has cleared (ClearFault); the
+     * sign-out faults (internet, cable, camera unplugged) cannot be cleared, so once one is
+     * raised the sign out always happens.
      * The same reasons sent by the server act at once (Reason* handlers), as before. */
     static constexpr int LOCAL_FAULT_COUNTDOWN_SECONDS = 15;
-    /* Sign-out grace: the time a sign-out fault (internet, cable, camera unplugged) may stay
+    /** Countdown when the client finds the PC connected to the internet. Like the cable and
+     * camera faults it cannot be cancelled (see kLocalFaults in ActionManager.cpp). */
+    static constexpr int INTERNET_COUNTDOWN_SECONDS = 5;
+    /* Sign-out grace (only reached by a sign-out fault marked cancellable in kLocalFaults;
+     * currently none is): the time a sign-out fault may stay
      * active is LOCAL_FAULT_COUNTDOWN_SECONDS in total, not per occurrence. When one clears,
      * the time left is kept; a sign-out fault raised again resumes from it, so toggling a
      * fault cannot postpone the sign out forever. A full countdown is given again only after

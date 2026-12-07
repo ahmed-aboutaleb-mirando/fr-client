@@ -24,6 +24,7 @@
 
 // C++14 needs these definitions: std::chrono::seconds(...) binds the constants to a reference
 constexpr int ActionManager::LOCAL_FAULT_COUNTDOWN_SECONDS;
+constexpr int ActionManager::INTERNET_COUNTDOWN_SECONDS;
 constexpr int ActionManager::SIGN_OUT_GRACE_RESET_SECONDS;
 
 /**
@@ -666,17 +667,20 @@ namespace
 struct LocalFault
 {
     reasons_t reason;
-    bool signs_out; ///< true: sign out when the countdown expires, false: lock the screen
+    bool signs_out;   ///< true: sign out when the countdown expires, false: lock the screen
+    bool cancellable; ///< false: fixing the fault during the countdown does not cancel the action
     const char *message;
 };
 
 /// Faults that get a countdown, in the order they are listed in the popup.
 const LocalFault kLocalFaults[] = {
-    {REASON_CONNECT_TO_INTERNET, true, "This device is connected to the internet."},
-    {REASON_CABLE_REMOVE, true, "The network cable is unplugged."},
-    {REASON_CANNOT_CONNECT_TO_SERVER, false, "Can't reach the server."},
-    {REASON_CAMERA_NOT_ATTACH, true, "The camera is unplugged."},
-    {REASON_CANNOT_START_CAMERA, false, "The camera can't start."},
+    // Sign-out faults cannot be cancelled: disconnecting the internet, or plugging the cable
+    // or camera back in, during the countdown must not let the user escape the sign out.
+    {REASON_CONNECT_TO_INTERNET, true, false, "This device is connected to the internet."},
+    {REASON_CABLE_REMOVE, true, false, "The network cable is unplugged."},
+    {REASON_CANNOT_CONNECT_TO_SERVER, false, true, "Can't reach the server."},
+    {REASON_CAMERA_NOT_ATTACH, true, false, "The camera is unplugged."},
+    {REASON_CANNOT_START_CAMERA, false, true, "The camera can't start."},
 };
 
 uint32_t FaultBit(reasons_t reason) { return 1u << (uint32_t)reason; }
@@ -687,6 +691,14 @@ bool AnyFaultSignsOut(uint32_t active)
         if (f.signs_out && (active & FaultBit(f.reason)))
             return true;
     return false;
+}
+
+bool IsCancellable(reasons_t reason)
+{
+    for (const LocalFault &f : kLocalFaults)
+        if (f.reason == reason)
+            return f.cancellable;
+    return true;
 }
 } // namespace
 
@@ -724,6 +736,13 @@ void ActionManager::StartFaultCountdown(reasons_t reason)
         // not whatever the lock countdown had left
         att_fault_deadline = now + SignOutGrace(now);
     }
+    if (reason == REASON_CONNECT_TO_INTERNET)
+    {
+        // Internet access gets a short countdown, never a longer one than already running
+        const auto internet_deadline = now + std::chrono::seconds(INTERNET_COUNTDOWN_SECONDS);
+        if (internet_deadline < att_fault_deadline)
+            att_fault_deadline = internet_deadline;
+    }
     att_active_faults |= FaultBit(reason);
     if (!att_fault_thread.joinable())
         att_fault_thread = std::thread(&ActionManager::FaultCountdownLoop, this);
@@ -738,6 +757,9 @@ void ActionManager::ClearFault(reasons_t reason)
 {
     std::lock_guard<std::mutex> lock(att_fault_mutex);
     if (!(att_active_faults & FaultBit(reason)))
+        return;
+    // A fault that cannot be cancelled stays active until the countdown expires
+    if (!IsCancellable(reason))
         return;
     DEBUG_LOG("Local fault cleared: " + std::to_string((int)reason));
     att_active_faults &= ~FaultBit(reason);
