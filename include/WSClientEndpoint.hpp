@@ -5,6 +5,7 @@
 #include <websocketpp/config/asio_no_tls_client.hpp>
 #include <websocketpp/client.hpp>
 #include <mutex>
+#include <chrono>
 #include "ISendMessageStrategy.hpp"
 
 // Alias for the WebSocket++ client with ASIO non-TLS configuration
@@ -29,7 +30,15 @@ private:
     std::mutex att_connection_mutex; ///< Guards att_connection_hdl between Connect_Server and the ASIO thread's handlers
     ISendMessageStrategy *att_SendMessageStrategy; ///< Strategy for sending messages in a specific format
     std::function<void(std::string)> att_receive_message_handler; ///< Callback for handling received messages
+    std::chrono::steady_clock::time_point att_last_ping; ///< When send() last pinged the server (state-machine thread only)
 private:
+    /// Frames are skipped while more than this many bytes wait in the send queue
+    static constexpr size_t MAX_BUFFERED_BYTES = 1024 * 1024;
+    /// How often send() pings the server, and how long a pong may take before the connection counts as dead.
+    /// The interval must be longer than the timeout: websocketpp cancels the pending pong timer on every ping.
+    static constexpr long PING_INTERVAL_MS = 15000;
+    static constexpr long PONG_TIMEOUT_MS = 10000;
+
     /**
      * @brief Internal method to send a message through the WebSocket.
      * @param message The message to send as a string.
@@ -57,6 +66,13 @@ protected:
      * @param ws_hdl Connection handle for the WebSocket connection.
      */
     virtual void on_fail(client *ws_client, websocketpp::connection_hdl ws_hdl);
+
+    /**
+     * @brief Handler for a ping the server did not answer in PONG_TIMEOUT_MS.
+     * A stalled link is never reported as closed by TCP; this marks it failed so the
+     * state machine reconnects instead of queuing frames in memory forever.
+     */
+    virtual void on_pong_timeout(websocketpp::connection_hdl ws_hdl, std::string payload);
 
     /**
      * @brief Whether ws_hdl is the connection made by the latest Connect_Server.

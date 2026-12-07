@@ -171,6 +171,19 @@ void WSClientEndpoint::on_fail(client *ws_client, websocketpp::connection_hdl ws
 #endif
 }
 
+void WSClientEndpoint::on_pong_timeout(websocketpp::connection_hdl ws_hdl, std::string payload)
+{
+    if (!IsCurrentConnection(ws_hdl))
+        return;
+#ifdef DEBUG_MODE
+    std::cout << "pong timeout: connection is dead" << std::endl;
+#endif
+    // Drop the dead connection (and its queued frames) and let the state machine reconnect
+    websocketpp::lib::error_code err_code;
+    att_client_endpoint.close(ws_hdl, websocketpp::close::status::going_away, "Pong timeout", err_code);
+    att_connection_statuse = CONNECTION_FAIL;
+}
+
 bool WSClientEndpoint::IsCurrentConnection(websocketpp::connection_hdl ws_hdl)
 {
     std::lock_guard<std::mutex> lock(att_connection_mutex);
@@ -236,6 +249,10 @@ void WSClientEndpoint::Connect_Server()
             att_connection->set_fail_handler(websocketpp::lib::bind(&WSClientEndpoint::on_fail, this, &att_client_endpoint, websocketpp::lib::placeholders::_1));
             // Bind the message handler
             att_connection->set_message_handler(websocketpp::lib::bind(&WSClientEndpoint::on_receive_message, this, websocketpp::lib::placeholders::_1, websocketpp::lib::placeholders::_2));
+            // Detect a stalled link: send() pings, and an unanswered ping marks the connection failed
+            att_connection->set_pong_timeout(PONG_TIMEOUT_MS);
+            att_connection->set_pong_timeout_handler(websocketpp::lib::bind(&WSClientEndpoint::on_pong_timeout, this, websocketpp::lib::placeholders::_1, websocketpp::lib::placeholders::_2));
+            att_last_ping = std::chrono::steady_clock::now();
             // Establish the connection
             att_client_endpoint.connect(att_connection);
             std::this_thread::sleep_for(std::chrono::seconds(1));
@@ -286,8 +303,37 @@ void WSClientEndpoint::send(std::string message)
     }
     else if (att_connection_statuse == CONNECTION_OPEN)
     {
+        websocketpp::connection_hdl hdl;
+        {
+            std::lock_guard<std::mutex> lock(att_connection_mutex);
+            hdl = att_connection_hdl;
+        }
+        client::connection_ptr con = att_client_endpoint.get_con_from_hdl(hdl, err_code);
+        if (err_code || !con)
+            return;
+
+        // Ping now and then; on_pong_timeout fires if the server stops answering
+        const auto now = std::chrono::steady_clock::now();
+        if (now - att_last_ping >= std::chrono::milliseconds(PING_INTERVAL_MS))
+        {
+            att_last_ping = now;
+            websocketpp::lib::error_code ping_err;
+            att_client_endpoint.ping(hdl, "", ping_err);
+        }
+
+        // The server or link is not keeping up: drop this frame instead of queuing it.
+        // websocketpp's send queue has no limit, so a stalled link would grow it until
+        // the client runs out of memory. The next frame replaces this one anyway.
+        if (con->get_buffered_amount() > MAX_BUFFERED_BYTES)
+        {
+#ifdef DEBUG_MODE
+            std::cout << "> Send queue full (" << con->get_buffered_amount() << " bytes): frame dropped" << std::endl;
+#endif
+            return;
+        }
+
         // Send the message over the WebSocket connection
-        att_client_endpoint.send(att_connection_hdl, message.c_str(), websocketpp::frame::opcode::text, err_code);
+        att_client_endpoint.send(hdl, message.c_str(), websocketpp::frame::opcode::text, err_code);
         if (err_code)
         {
 #ifdef DEBUG_MODE
