@@ -56,6 +56,7 @@ static std::string base64_encode(const std::vector<uint8_t> &binary_data);
  */
 CAMERA_MANAGER::CAMERA_MANAGER(uint8_t camera_index)
 	: att_camera_id(camera_index),
+	  att_configured_camera_id(camera_index),
 	  att_image_Properties({DEFAULT_FPS, DEFAULT_BRIGHTNESS, DEFAULT_CONTRAST, DEFAULT_SATURATION, DEFAULT_RESOLUTION}),
 	  att_backend_video_API(cv::CAP_ANY),
 	  att_camera_statuse(CAMERA_CLOSE)
@@ -68,6 +69,7 @@ CAMERA_MANAGER::CAMERA_MANAGER(const std::string Camera_Model_Name)
 	  att_camera_statuse(CAMERA_CLOSE)
 {
 	att_camera_id = FindCameraIndexByModelName(Camera_Model_Name);
+	att_configured_camera_id = att_camera_id;
 }
 
 /**
@@ -78,6 +80,7 @@ CAMERA_MANAGER::CAMERA_MANAGER(const std::string Camera_Model_Name)
  */
 CAMERA_MANAGER::CAMERA_MANAGER(uint8_t camera_index, double image_fps, double image_Brightness, double image_Contrast, double image_Saturation, image_resolution_t image_Frame_Resolution)
 	: att_camera_id(camera_index),
+	  att_configured_camera_id(camera_index),
 	  att_image_Properties({image_fps, image_Brightness, image_Contrast, image_Saturation, image_Frame_Resolution}),
 	  att_backend_video_API(cv::CAP_ANY),
 	  att_camera_statuse(CAMERA_CLOSE)
@@ -90,6 +93,7 @@ CAMERA_MANAGER::CAMERA_MANAGER(const std::string Camera_Model_Name, double image
 	  att_camera_statuse(CAMERA_CLOSE)
 {
 	att_camera_id = FindCameraIndexByModelName(Camera_Model_Name);
+	att_configured_camera_id = att_camera_id;
 }
 
 /**
@@ -271,9 +275,15 @@ fun_status_t CAMERA_MANAGER::Start_Camera()
 		std::cout << att_video_capture.get(cv::CAP_PROP_BACKEND) << std::endl;
 		std::cout <<"Not Found Camera at Index: "<< static_cast<int>(att_camera_id) << std::endl;
 #endif
+		// Try the next index next time; after the last one start over from the configured
+		// index, so a camera that was unplugged or busy for a moment is found again
 		if(this->att_camera_id<Max_Camera_indexs)
 		{
 			this->att_camera_id++;
+		}
+		else
+		{
+			this->att_camera_id = att_configured_camera_id;
 		}
 		att_camera_statuse = CAMERA_CLOSE;
 		local_Fun_Statuse = FUN_ERROR;

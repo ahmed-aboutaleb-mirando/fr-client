@@ -22,6 +22,9 @@
  */
 void NORMAL_CLIENT::on_close(client *ws_client, websocketpp::connection_hdl ws_hdl)
 {
+    // A replaced connection closing late must not resume a client the current server paused
+    if (!IsCurrentConnection(ws_hdl))
+        return;
     // Call the base class on_close method
     WSClientEndpoint::on_close(ws_client, ws_hdl);
 
@@ -119,6 +122,7 @@ void NORMAL_CLIENT::Check_InternetReachable()
     {
         // Unset the internet available flag
         att_flag_INTERNET_AVAILABLE.store(UNSET, std::memory_order_relaxed);
+        ClearFault(REASON_CONNECT_TO_INTERNET);
     }
 }
 
@@ -163,6 +167,7 @@ void NORMAL_CLIENT::Check_CameraRemoved()
     {
         // Unset the camera not available flag
         att_flag_CAMERA_NOT_AVALBLE.store(UNSET, std::memory_order_relaxed);
+        ClearFault(REASON_CAMERA_NOT_ATTACH);
     }
 }
 
@@ -223,6 +228,7 @@ void NORMAL_CLIENT::Check_EthernetRemoved()
                     {
                         // Unset the ethernet cable removed flag
                         att_flag_ETHERNET_CABLE_REMOVED.store(UNSET, std::memory_order_relaxed);
+                        ClearFault(REASON_CABLE_REMOVE);
                     }
                     break;
                 }
@@ -235,6 +241,48 @@ void NORMAL_CLIENT::Check_EthernetRemoved()
     {
         DEBUG_LOG("GetAdaptersAddresses failed with error: " + std::to_string(dwRetVal));
     }
+}
+
+/**
+ * @brief Checks whether this process's Windows session is locked or inactive.
+ *
+ * Sets att_flag_SESSION_INACTIVE while the session is locked (Win+L, or locked by
+ * the client) or not the active console/remote session (e.g. another user was
+ * switched in). While it is set the state machine sends no frames and releases
+ * the camera so the active session's client can use it.
+ */
+void NORMAL_CLIENT::Check_SessionActive()
+{
+#ifdef _WIN32
+    LPWSTR buffer = nullptr;
+    DWORD bytes = 0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx, &buffer, &bytes) || buffer == nullptr)
+    {
+        DEBUG_LOG("WTSQuerySessionInformation failed with error: " + std::to_string(GetLastError()));
+        return;
+    }
+    const WTSINFOEXW *info = reinterpret_cast<const WTSINFOEXW *>(buffer);
+    bool inactive = false;
+    if (info->Level == 1)
+    {
+        const WTSINFOEX_LEVEL1_W &level1 = info->Data.WTSInfoExLevel1;
+        inactive = (level1.SessionFlags == WTS_SESSIONSTATE_LOCK) || (level1.SessionState != WTSActive);
+    }
+    WTSFreeMemory(buffer);
+
+    const flag_status_t newValue = inactive ? SET : UNSET;
+    if (att_flag_SESSION_INACTIVE.exchange(newValue, std::memory_order_relaxed) != newValue)
+    {
+        if (inactive)
+        {
+            DEBUG_LOG("Session locked/inactive: stop sending frames");
+        }
+        else
+        {
+            DEBUG_LOG("Session active again: resume");
+        }
+    }
+#endif
 }
 
 /**
@@ -346,6 +394,7 @@ NORMAL_CLIENT::NORMAL_CLIENT(
     att_flag_ETHERNET_CABLE_REMOVED.store(UNSET, std::memory_order_relaxed);
     att_flag_CAMERA_NOT_AVALBLE.store(UNSET, std::memory_order_relaxed);
     att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);
+    att_flag_SESSION_INACTIVE.store(UNSET, std::memory_order_relaxed);
     // Set the message strategy and handler
     set_sendMessageStrategy(&att_sendstrategy);
     set_receiveMessageHandler([this](std::string msg)
@@ -399,6 +448,7 @@ NORMAL_CLIENT::NORMAL_CLIENT(
     att_flag_ETHERNET_CABLE_REMOVED.store(UNSET, std::memory_order_relaxed);
     att_flag_CAMERA_NOT_AVALBLE.store(UNSET, std::memory_order_relaxed);
     att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);
+    att_flag_SESSION_INACTIVE.store(UNSET, std::memory_order_relaxed);
     set_sendMessageStrategy(&att_sendstrategy);
     set_receiveMessageHandler([this](std::string msg)
                               { this->TakeDecisionAction(msg); });
@@ -430,6 +480,22 @@ void NORMAL_CLIENT::UpdateState()
 {
     NormalClinetStates nextState = currentState; // Initialize next state to current state
     DEBUG_LOG("Current State: " + std::to_string(static_cast<int>(currentState)));
+    // Session locked/switched away: checked before every state so no state can
+    // capture, send, or reopen the camera while the user is not at this session.
+    if (att_flag_SESSION_INACTIVE.load(std::memory_order_relaxed) == SET && currentState != NormalClinetStates::SESSION_INACTIVE)
+    {
+        DEBUG_LOG("Transition to SESSION_INACTIVE: session is locked or inactive.");
+        Stop_Camera();
+        Disconnect_Server();
+        att_sending_data.erase("image");
+        att_encoding_capture_frame.clear();
+        // A no-face / wrong-user streak from before the lock must not count after the unlock
+        ResetDetectionCounters();
+        // The server's pause belonged to the connection just closed
+        att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);
+        setState(NormalClinetStates::SESSION_INACTIVE);
+        return;
+    }
     // State machine implementation using switch-case
     switch (currentState)
     {
@@ -465,9 +531,27 @@ void NORMAL_CLIENT::UpdateState()
         // Handle data transmission to server
         State_SENDING_DATA(nextState);
         break;
+    case NormalClinetStates::SESSION_INACTIVE:
+        // Session locked/inactive: wait until it becomes active again
+        State_SESSION_INACTIVE(nextState);
+        break;
+    default:
+        break;
     }
     setState(nextState); // Update the current state to the next state
 }
+/**
+ * @brief Whether the state machine runs this cycle. A pause from the server stops it,
+ * but a session lock or switch must still release the camera for the active session,
+ * so it also runs while the session is inactive or the state is still SESSION_INACTIVE.
+ */
+bool NORMAL_CLIENT::StateMachineShouldRun()
+{
+    return att_flag_CLINET_PAUSE.load(std::memory_order_relaxed) == UNSET ||
+           att_flag_SESSION_INACTIVE.load(std::memory_order_relaxed) == SET ||
+           currentState == NormalClinetStates::SESSION_INACTIVE;
+}
+
 /**
  * @brief Handles the camera and server connection tasks.
  */
@@ -476,7 +560,7 @@ void NORMAL_CLIENT::Task_HandleCameraAndServerConnection()
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     while (1)
     {
-        if (att_flag_CLINET_PAUSE.load(std::memory_order_relaxed) == UNSET)
+        if (StateMachineShouldRun())
         {
             UpdateState();
             // Several states loop without blocking; yield so the thread does not spin a full core.
@@ -515,6 +599,15 @@ void NORMAL_CLIENT::Task_CheckAndSetConnectionFlags()
         }
     };
 
+    const auto Check_SessionActive_lambda = [&]()
+    {
+        while (1)
+        {
+            this->Check_SessionActive();
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
+    };
+
     const auto Check_InternetReachable_lambda = [&]()
     {
         while (1)
@@ -524,10 +617,11 @@ void NORMAL_CLIENT::Task_CheckAndSetConnectionFlags()
         }
     };
 
-    embeddedThreads.reserve(3);
+    embeddedThreads.reserve(4);
     embeddedThreads.push_back(std::thread(Check_CameraRemoved_lambda));
     embeddedThreads.push_back(std::thread(Check_EthernetRemoved_lambda));
     embeddedThreads.push_back(std::thread(Check_InternetReachable_lambda));
+    embeddedThreads.push_back(std::thread(Check_SessionActive_lambda));
 
     for (auto &thread : embeddedThreads)
     {
@@ -554,7 +648,7 @@ void NORMAL_CLIENT::Task_HandleCameraAndServerConnection(std::atomic<bool> &runn
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             continue;
         }
-        if (att_flag_CLINET_PAUSE.load(std::memory_order_relaxed) == UNSET)
+        if (StateMachineShouldRun())
         {
             UpdateState();
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -585,6 +679,7 @@ void NORMAL_CLIENT::Task_CheckAndSetConnectionFlags(std::atomic<bool> &running, 
         Check_CameraRemoved();
         Check_EthernetRemoved();
         Check_InternetReachable();
+        Check_SessionActive();
         std::this_thread::sleep_for(std::chrono::milliseconds(1000));
     }
 }

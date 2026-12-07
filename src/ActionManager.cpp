@@ -22,6 +22,10 @@
 #endif
 #include "Logger.hpp"
 
+// C++14 needs these definitions: std::chrono::seconds(...) binds the constants to a reference
+constexpr int ActionManager::LOCAL_FAULT_COUNTDOWN_SECONDS;
+constexpr int ActionManager::SIGN_OUT_GRACE_RESET_SECONDS;
+
 /**
  * @brief Default constructor for ActionManager.
  * Initializes all threshold values to 0.
@@ -30,6 +34,20 @@ ActionManager::ActionManager() : att_lock_screen_wrong_user_threshold(0), att_lo
                                  att_lock_screen_wrong_user_accumulated(0), att_lock_screen_no_face_accumulated(0), att_signed_out_spoof_image_accumulated(0),att_error_cable_remove_accumulated(0)
 {
     // Initialize thresholds to 0
+}
+
+ActionManager::~ActionManager()
+{
+    {
+        std::lock_guard<std::mutex> lock(att_fault_mutex);
+        att_fault_thread_stop = true;
+    }
+    att_fault_cv.notify_all();
+    if (att_fault_thread.joinable())
+        att_fault_thread.join();
+    att_fault_popup.Close();
+    att_no_face_popup.Close();
+    att_wrong_user_popup.Close();
 }
 
 /**
@@ -297,18 +315,27 @@ fun_status_t ActionManager::ReasonWrongUser()
     DEBUG_LOG("Wrong User");
     if (att_lock_screen_wrong_user_accumulated >= att_lock_screen_wrong_user_threshold)
     {
-        // If threshold is reached, attempt to lock the screen
+        // Threshold reached: dismiss the warning, then lock the screen
+        att_wrong_user_popup.Close();
+        att_wrong_user_popup_shown = false;
         if (__Lock_Screen() == FUN_ERROR)
         {
             local_fun_statuse = FUN_ERROR;
         }
-        // Reset the accumulated attempts if successful
-        // att_lock_screen_wrong_user_accumulated = 0;
+        // Reset the accumulated attempts, so an unlock does not start at the threshold
+        att_lock_screen_wrong_user_accumulated = 0;
     }
     else
     {
         // Otherwise, increment the attempt count
         att_lock_screen_wrong_user_accumulated++;
+        // Past half of the threshold: warn the user (once per wrong-user streak)
+        if (!att_wrong_user_popup_shown &&
+            att_lock_screen_wrong_user_accumulated >= att_lock_screen_wrong_user_threshold / 2)
+        {
+            att_wrong_user_popup.Show();
+            att_wrong_user_popup_shown = true;
+        }
     }
     return local_fun_statuse;
 }
@@ -325,7 +352,9 @@ fun_status_t ActionManager::ReasonNoFace()
     DEBUG_LOG("No Face");
     if (att_lock_screen_no_face_accumulated >= att_lock_screen_no_face_threshold)
     {
-        // If threshold is reached, attempt to lock the screen
+        // Threshold reached: dismiss the warning, then lock the screen
+        att_no_face_popup.Close();
+        att_no_face_popup_shown = false;
         if (__Lock_Screen() == FUN_ERROR)
         {
             local_fun_statuse = FUN_ERROR;
@@ -337,6 +366,13 @@ fun_status_t ActionManager::ReasonNoFace()
     {
         // Otherwise, increment the attempt count
         att_lock_screen_no_face_accumulated++;
+        // Past half of the threshold: warn the user (once per no-face streak)
+        if (!att_no_face_popup_shown &&
+            att_lock_screen_no_face_accumulated >= att_lock_screen_no_face_threshold / 2)
+        {
+            att_no_face_popup.Show();
+            att_no_face_popup_shown = true;
+        }
     }
     return local_fun_statuse;
 }
@@ -409,8 +445,25 @@ fun_status_t ActionManager::ReasonEmpty()
     att_signed_out_spoof_image_accumulated = 0;
     att_error_cable_remove_accumulated = 0;
 
+    // User is back in front of the camera
+    att_no_face_popup.Close();
+    att_no_face_popup_shown = false;
+    att_wrong_user_popup.Close();
+    att_wrong_user_popup_shown = false;
+
     return local_fun_statuse;
 }
+
+void ActionManager::ResetDetectionCounters()
+{
+    std::lock_guard<std::mutex> lock(att_action_mutex);
+    ReasonEmpty();
+}
+
+/* The five handlers below run when the SERVER sends these reasons, and act at once.
+ * Faults this client finds itself go through StartFaultCountdown instead (state machine),
+ * so a local check that disagrees with the server (ClearFault) cannot cancel the server. */
+
 /**
  * @brief Handles the reason for cable removal.
  *
@@ -423,7 +476,7 @@ fun_status_t ActionManager::ReasonCableRemove()
     // Check if the client is signed out
     if (att_error_cable_remove_accumulated >= att_error_cable_remove_threshold)
     {
-        // If threshold is reached, attempt to lock the screen
+        // If threshold is reached, attempt to sign out
         if (__Signed_Out() == FUN_ERROR)
         {
             local_fun_statuse = FUN_ERROR;
@@ -601,4 +654,175 @@ fun_status_t ActionManager::__Lock_Screen()
 #endif
 #endif
     return local_fun_statuse;
+}
+
+/*++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++*/
+/*____________________________________________________________________________________________________________________________________________________________________*/
+
+/* Local-fault countdown */
+
+namespace
+{
+struct LocalFault
+{
+    reasons_t reason;
+    bool signs_out; ///< true: sign out when the countdown expires, false: lock the screen
+    const char *message;
+};
+
+/// Faults that get a countdown, in the order they are listed in the popup.
+const LocalFault kLocalFaults[] = {
+    {REASON_CONNECT_TO_INTERNET, true, "This device is connected to the internet."},
+    {REASON_CABLE_REMOVE, true, "The network cable is unplugged."},
+    {REASON_CANNOT_CONNECT_TO_SERVER, false, "Can't reach the server."},
+    {REASON_CAMERA_NOT_ATTACH, true, "The camera is unplugged."},
+    {REASON_CANNOT_START_CAMERA, false, "The camera can't start."},
+};
+
+uint32_t FaultBit(reasons_t reason) { return 1u << (uint32_t)reason; }
+
+bool AnyFaultSignsOut(uint32_t active)
+{
+    for (const LocalFault &f : kLocalFaults)
+        if (f.signs_out && (active & FaultBit(f.reason)))
+            return true;
+    return false;
+}
+} // namespace
+
+std::chrono::steady_clock::duration ActionManager::SignOutGrace(std::chrono::steady_clock::time_point now) const
+{
+    // A full countdown again once no sign-out fault has cleared for a while
+    if (now - att_signout_grace_saved_at >= std::chrono::seconds(SIGN_OUT_GRACE_RESET_SECONDS))
+        return std::chrono::seconds(LOCAL_FAULT_COUNTDOWN_SECONDS);
+    return att_signout_grace_left;
+}
+
+/**
+ * @brief Starts the local-fault countdown, or adds this fault to the running one.
+ * A lock fault joining a running countdown does not extend it. A sign-out fault
+ * joining a lock countdown sets the deadline to its own grace (SignOutGrace).
+ */
+void ActionManager::StartFaultCountdown(reasons_t reason)
+{
+    std::lock_guard<std::mutex> lock(att_fault_mutex);
+    if (att_active_faults & FaultBit(reason))
+        return; // already counting down for this fault
+    DEBUG_LOG("Local fault raised: " + std::to_string((int)reason));
+    const auto now = std::chrono::steady_clock::now();
+    const bool signs_out = AnyFaultSignsOut(FaultBit(reason));
+    if (!att_fault_countdown_running)
+    {
+        const std::chrono::steady_clock::duration lock_countdown = std::chrono::seconds(LOCAL_FAULT_COUNTDOWN_SECONDS);
+        att_fault_countdown_running = true;
+        att_fault_deadline = now + (signs_out ? SignOutGrace(now) : lock_countdown);
+        att_fault_popup_header.clear();
+    }
+    else if (signs_out && !AnyFaultSignsOut(att_active_faults))
+    {
+        // A lock countdown becomes a sign out: the sign out gets its own grace,
+        // not whatever the lock countdown had left
+        att_fault_deadline = now + SignOutGrace(now);
+    }
+    att_active_faults |= FaultBit(reason);
+    if (!att_fault_thread.joinable())
+        att_fault_thread = std::thread(&ActionManager::FaultCountdownLoop, this);
+    att_fault_cv.notify_all();
+}
+
+/**
+ * @brief Marks a local fault as resolved; cancels the countdown once none remain.
+ * A sign-out fault keeps the time it had left (see SIGN_OUT_GRACE_RESET_SECONDS).
+ */
+void ActionManager::ClearFault(reasons_t reason)
+{
+    std::lock_guard<std::mutex> lock(att_fault_mutex);
+    if (!(att_active_faults & FaultBit(reason)))
+        return;
+    DEBUG_LOG("Local fault cleared: " + std::to_string((int)reason));
+    att_active_faults &= ~FaultBit(reason);
+    if (att_fault_countdown_running && AnyFaultSignsOut(FaultBit(reason)))
+    {
+        // A sign-out fault raised again soon resumes from here instead of a fresh countdown
+        const auto now = std::chrono::steady_clock::now();
+        const auto left = att_fault_deadline - now; // not std::max: windows.h defines a max macro
+        att_signout_grace_left = left > std::chrono::steady_clock::duration::zero() ? left : std::chrono::steady_clock::duration::zero();
+        att_signout_grace_saved_at = now;
+    }
+    if (att_active_faults == 0 && att_fault_countdown_running)
+    {
+        DEBUG_LOG("All local faults cleared: countdown cancelled");
+        att_fault_countdown_running = false;
+        att_fault_popup.Close();
+    }
+    att_fault_cv.notify_all(); // refresh the popup's fault list
+}
+
+/**
+ * @brief Countdown worker: refreshes the popup every second and takes the
+ * action (sign out if any active fault signs out, otherwise lock) at zero.
+ */
+void ActionManager::FaultCountdownLoop()
+{
+    using clock = std::chrono::steady_clock;
+    std::unique_lock<std::mutex> lock(att_fault_mutex);
+    while (!att_fault_thread_stop)
+    {
+        if (!att_fault_countdown_running)
+        {
+            att_fault_cv.wait(lock);
+            continue;
+        }
+
+        const bool signs_out = AnyFaultSignsOut(att_active_faults);
+        // Milliseconds left; under 1 ms counts as expired, so the popup never shows "0 seconds"
+        const long long left_ms = std::chrono::duration_cast<std::chrono::milliseconds>(att_fault_deadline - clock::now()).count();
+        if (left_ms <= 0)
+        {
+            // Countdown expired: take the action. A fault that persists starts a new countdown.
+            att_fault_countdown_running = false;
+            att_active_faults = 0;
+            att_fault_popup.Close();
+            if (signs_out)
+            {
+                // Grace used up by a sign out: the next session starts with a full one
+                att_signout_grace_left = std::chrono::seconds(LOCAL_FAULT_COUNTDOWN_SECONDS);
+                att_signout_grace_saved_at = clock::time_point();
+            }
+            lock.unlock();
+            DEBUG_LOG((signs_out ? "Local fault countdown expired: signing out" : "Local fault countdown expired: locking screen"));
+            if (signs_out)
+                __Signed_Out();
+            else
+                __Lock_Screen();
+            lock.lock();
+            continue;
+        }
+
+        // Whole seconds left, rounded up
+        const long long seconds_left = (left_ms + 999) / 1000;
+
+        std::string header;
+        for (const LocalFault &f : kLocalFaults)
+            if (att_active_faults & FaultBit(f.reason))
+                header += std::string(f.message) + "\n";
+        header += signs_out ? "\nYou will be signed out in " : "\nThe screen will lock in ";
+        const std::string text = header + std::to_string(seconds_left) + " seconds.";
+
+        if (header != att_fault_popup_header)
+        {
+            // New countdown or the fault list changed: reopen so the box is sized for the text
+            att_fault_popup.Close();
+            att_fault_popup.SetText(text);
+            att_fault_popup.Show();
+            att_fault_popup_header = header;
+        }
+        else
+        {
+            att_fault_popup.SetText(text);
+        }
+
+        // Wake at the next whole-second boundary, or earlier when a fault is raised/cleared
+        att_fault_cv.wait_until(lock, att_fault_deadline - std::chrono::seconds(seconds_left - 1));
+    }
 }

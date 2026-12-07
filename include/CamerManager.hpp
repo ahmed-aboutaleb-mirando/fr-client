@@ -15,6 +15,7 @@ class CAMERA_MANAGER
 {
 private:
     uint8_t att_camera_id;                         ///< ID/index of the camera to be managed.
+    uint8_t att_configured_camera_id;              ///< Index given at construction; the index scan starts over from it
     image_properties_t att_image_Properties;      ///< Properties of the captured image (e.g., resolution, brightness).
     cv::Mat att_capture_image;                    ///< Matrix to store the captured image.
     cv::VideoCapture att_video_capture;           ///< OpenCV VideoCapture object for camera operations.

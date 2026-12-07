@@ -8,6 +8,10 @@
 
 #include "Datatypes.hpp"
 #include <mutex>
+#include "WarningPopup.hpp"
+#include <chrono>
+#include <condition_variable>
+#include <thread>
 
 /**
  * @class ActionManager
@@ -34,8 +38,54 @@ private:
     /// and the state-machine thread, and updates the counters above.
     std::mutex att_action_mutex;
 
+    /// Warns the user once half of the no-face threshold is reached; closed when a
+    /// NoAction frame arrives (user is back) or when the screen is locked.
+    WarningPopup att_no_face_popup{"Face not detected",
+                                   "Please stay in front of the device and look at the camera."};
+    bool att_no_face_popup_shown = false; ///< Shown once per no-face streak
+
+    /// Same for the wrong-user threshold
+    WarningPopup att_wrong_user_popup{"Unrecognized user",
+                                      "You are not recognized as the user of this device. The screen will lock soon."};
+    bool att_wrong_user_popup_shown = false; ///< Shown once per wrong-user streak
+
+    /* Local-fault countdown: a local fault (internet, cable, server, camera) found by this
+     * client shows a countdown popup; when it reaches zero the fault's action (sign out or
+     * lock) runs. It is cancelled once every active fault has cleared (ClearFault).
+     * The same reasons sent by the server act at once (Reason* handlers), as before. */
+    static constexpr int LOCAL_FAULT_COUNTDOWN_SECONDS = 15;
+    /* Sign-out grace: the time a sign-out fault (internet, cable, camera unplugged) may stay
+     * active is LOCAL_FAULT_COUNTDOWN_SECONDS in total, not per occurrence. When one clears,
+     * the time left is kept; a sign-out fault raised again resumes from it, so toggling a
+     * fault cannot postpone the sign out forever. A full countdown is given again only after
+     * SIGN_OUT_GRACE_RESET_SECONDS without a sign-out fault clearing. */
+    static constexpr int SIGN_OUT_GRACE_RESET_SECONDS = 600;
+    std::mutex att_fault_mutex;                ///< Guards the att_fault_* / att_signout_* members below
+    std::condition_variable att_fault_cv;
+    std::thread att_fault_thread;              ///< Runs FaultCountdownLoop, started on first fault
+    bool att_fault_thread_stop = false;
+    uint32_t att_active_faults = 0;            ///< Bit (1 << reason) per active fault
+    bool att_fault_countdown_running = false;
+    std::chrono::steady_clock::time_point att_fault_deadline;
+    std::string att_fault_popup_header;        ///< Popup text without the seconds line
+    WarningPopup att_fault_popup{"Security warning", ""};
+    std::chrono::steady_clock::duration att_signout_grace_left = std::chrono::seconds(LOCAL_FAULT_COUNTDOWN_SECONDS);
+    std::chrono::steady_clock::time_point att_signout_grace_saved_at; ///< When att_signout_grace_left was last saved
+
+    void FaultCountdownLoop();
+    /// Time a sign-out fault raised now gets. Caller holds att_fault_mutex.
+    std::chrono::steady_clock::duration SignOutGrace(std::chrono::steady_clock::time_point now) const;
+
 
 protected:
+    /// Start (or join) the local-fault countdown for a fault this client found itself. Thread-safe.
+    void StartFaultCountdown(reasons_t reason);
+    /// The fault for this reason is gone; cancels the countdown when none remain. Thread-safe.
+    void ClearFault(reasons_t reason);
+    /// Forget the no-face / wrong-user / spoof streaks and close their popups (e.g. on a
+    /// session lock or unlock, so a streak from before does not count after). Thread-safe.
+    void ResetDetectionCounters();
+
     /**
      * @brief Common lock screen and signed out actions.
      *
@@ -80,6 +130,8 @@ public:
      * @brief Default constructor.
      */
     ActionManager();
+
+    virtual ~ActionManager();
 
     /**
      * @brief Constructor with threshold values.

@@ -70,13 +70,16 @@ void NORMAL_CLIENT::State_CAMERA_CONNECTING(NormalClinetStates &nextState)
     }
     else if (Get_CameraStatuse() == CAMERA_CLOSE)
     {
-        // Camera connection failed - return to init state
+        // Camera connection failed - start the countdown and return to init state
         DEBUG_LOG("Transition to INIT: Camera status is CLOSE.");
+        StartFaultCountdown(REASON_CANNOT_START_CAMERA);
         nextState = NormalClinetStates::INIT;
     }
     else if (Get_CameraStatuse() == CAMERA_OPEN)
     {
-        // Camera connected successfully - proceed to server connection
+        // Camera connected successfully - proceed to server connection.
+        // REASON_CANNOT_START_CAMERA is cleared only once a frame is captured: a camera
+        // that opens but delivers no frames must still reach the lock.
         DEBUG_LOG("Transition to SERVER_CONNECTING: Camera status is OPEN, connecting to server.");
         Connect_Server();
         nextState = NormalClinetStates::SERVER_CONNECTING;
@@ -96,7 +99,7 @@ void NORMAL_CLIENT::State_NO_CAMERA(NormalClinetStates &nextState)
     {
         // Camera still unavailable - stay in NO_CAMERA state and notify error
         DEBUG_LOG("Remaining in NO_CAMERA: CAMERA_NOT_AVAILABLE is still SET.");
-        TakeDecisionAction(__ActionReason2String_message(ACTION_ERROR, REASON_CAMERA_NOT_ATTACH));
+        StartFaultCountdown(REASON_CAMERA_NOT_ATTACH);
         nextState = NormalClinetStates::NO_CAMERA;
     }
     else if (att_flag_CAMERA_NOT_AVALBLE.load(std::memory_order_relaxed) == UNSET)
@@ -133,13 +136,14 @@ void NORMAL_CLIENT::State_SERVER_CONNECTING(NormalClinetStates &nextState)
     {
         // Connection attempt failed - retry camera connection
         DEBUG_LOG("Transition to CAMERA_CONNECTING: Connection status is FAIL/CLOSE.");
-        TakeDecisionAction(__ActionReason2String_message(ACTION_WARNING, REASON_CANNOT_CONNECT_TO_SERVER));
+        StartFaultCountdown(REASON_CANNOT_CONNECT_TO_SERVER);
         nextState = NormalClinetStates::CAMERA_CONNECTING;
     }
     else if (Get_ConnectionStatuse() == CONNECTION_OPEN)
     {
         // Server connection successful - proceed to frame capture
         DEBUG_LOG("Transition to FRAME_CAPTURING_ENCODING: Connection status is OPEN.");
+        ClearFault(REASON_CANNOT_CONNECT_TO_SERVER);
         nextState = NormalClinetStates::FRAME_CAPTURING_ENCODING;
     }
     else
@@ -155,7 +159,7 @@ void NORMAL_CLIENT::State_INTERNET_AVAILABLE(NormalClinetStates &nextState)
     {
         // Internet still not ready - stay in current state
         DEBUG_LOG("Remaining in INTERNET_AVAILABLE: Internet is still available.");
-        TakeDecisionAction(__ActionReason2String_message(ACTION_ERROR, REASON_CONNECT_TO_INTERNET));
+        StartFaultCountdown(REASON_CONNECT_TO_INTERNET);
         nextState = NormalClinetStates::INTERNET_AVAILABLE;
         nextState = NormalClinetStates::SERVER_CONNECTING;
     }
@@ -178,7 +182,7 @@ void NORMAL_CLIENT::State_ETHERNET_REMOVED(NormalClinetStates &nextState)
     {
         // Cable still disconnected - stay in current state
         DEBUG_LOG("Remaining in ETHERNET_REMOVED: Ethernet cable is still removed.");
-        TakeDecisionAction(__ActionReason2String_message(ACTION_ERROR, REASON_CABLE_REMOVE));
+        StartFaultCountdown(REASON_CABLE_REMOVE);
         nextState = NormalClinetStates::ETHERNET_REMOVED;
     }
     else if (att_flag_ETHERNET_CABLE_REMOVED.load(std::memory_order_relaxed) == UNSET)
@@ -216,17 +220,30 @@ void NORMAL_CLIENT::State_FRAME_CAPTURING_ENCODING(NormalClinetStates &nextState
     {
         // Server connection lost during capture - attempt reconnection
         DEBUG_LOG("Transition to CAMERA_CONNECTING: Connection status is FAIL/CLOSE.");
-        TakeDecisionAction(__ActionReason2String_message(ACTION_WARNING, REASON_CANNOT_CONNECT_TO_SERVER));
+        StartFaultCountdown(REASON_CANNOT_CONNECT_TO_SERVER);
         nextState = NormalClinetStates::CAMERA_CONNECTING;
     }
     else if (Get_ConnectionStatuse() == CONNECTION_OPEN)
     {
         // All systems operational - capture and encode frame
         DEBUG_LOG("Capturing image and encoding data.");
-        Capture_image();
-        Get_ImageBase64Encoding(att_encoding_capture_frame);
-        att_sending_data["image"] = att_encoding_capture_frame;
-        nextState = NormalClinetStates::SENDING_DATA;
+        if (Capture_image() != FUN_OK)
+        {
+            // Camera stopped delivering frames: start the countdown and reopen it through
+            // INIT, which also sends an unplugged camera to NO_CAMERA. Reopening in place
+            // every cycle walked Start_Camera through every camera index.
+            DEBUG_LOG("Capture failed: reopening the camera.");
+            StartFaultCountdown(REASON_CANNOT_START_CAMERA);
+            Stop_Camera();
+            nextState = NormalClinetStates::INIT;
+        }
+        else
+        {
+            ClearFault(REASON_CANNOT_START_CAMERA);
+            Get_ImageBase64Encoding(att_encoding_capture_frame);
+            att_sending_data["image"] = att_encoding_capture_frame;
+            nextState = NormalClinetStates::SENDING_DATA;
+        }
     }
     else
     {
@@ -268,5 +285,25 @@ void NORMAL_CLIENT::State_SYSTEM_PAUSE(NormalClinetStates &nextState)
 {
     // // Implementation for SYSTEM_PAUSE state
     // return FUN_OK;
+}
+/**----------------------------------------------------------------------------------------*/
+void NORMAL_CLIENT::State_SESSION_INACTIVE(NormalClinetStates &nextState)
+{
+    // Camera is released and the server disconnected (done in UpdateState on entry).
+    // Nothing is captured or sent until this session is unlocked / active again.
+    if (att_flag_SESSION_INACTIVE.load(std::memory_order_relaxed) == SET)
+    {
+        nextState = NormalClinetStates::SESSION_INACTIVE;
+    }
+    else
+    {
+        // Session active again - restart from INIT (camera, then server connection).
+        // Start clean: drop face streaks and a pause that a late message from the old
+        // connection may have set; the new connection's server can pause again.
+        DEBUG_LOG("Transition to INIT: session is active again.");
+        ResetDetectionCounters();
+        att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);
+        nextState = NormalClinetStates::INIT;
+    }
 }
 /**----------------------------------------------------------------------------------------*/

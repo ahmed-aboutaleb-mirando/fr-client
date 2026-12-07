@@ -91,6 +91,7 @@ if (WIN32)
         mfuuid.lib
         iphlpapi.lib
         wininet.lib
+        wtsapi32.lib
     )
 endif()
 
@@ -115,6 +116,7 @@ set(__SRC
     ${SRC_PATH}/CameraManager.cpp
     ${SRC_PATH}/WSClientEndpoint.cpp
     ${SRC_PATH}/ActionManager.cpp
+    ${SRC_PATH}/WarningPopup.cpp
 )
 
 # Set the library path for includes

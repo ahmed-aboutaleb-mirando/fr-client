@@ -93,7 +93,8 @@ class NORMAL_CLIENT : private CAMERA_MANAGER, private WSClientEndpoint, private 
         ETHERNET_REMOVED,         ///< Ethernet cable disconnected
         FRAME_CAPTURING_ENCODING, ///< Capturing and encoding video frames
         SENDING_DATA,             ///< Transmitting data to server
-        SYSTEM_PAUSE              ///< System is paused/suspended
+        SYSTEM_PAUSE,             ///< System is paused/suspended
+        SESSION_INACTIVE          ///< Windows session locked/disconnected: camera released, no frames sent
     };
 
 private:
@@ -108,6 +109,7 @@ private:
     std::atomic<flag_status_t> att_flag_ETHERNET_CABLE_REMOVED; ///< Ethernet cable connection status flag
     std::atomic<flag_status_t> att_flag_CAMERA_NOT_AVALBLE;     ///< Camera availability status flag
     std::atomic<flag_status_t> att_flag_CLINET_PAUSE;           ///< Client pause/resume status flag
+    std::atomic<flag_status_t> att_flag_SESSION_INACTIVE;       ///< SET while this process's session is locked or not active
 
     // System information structures
     adapter_info_t att_AdapterAddresses; ///< Network adapter information
@@ -162,6 +164,13 @@ private:
     void Check_EthernetRemoved();
 
     /**
+     * @brief Monitors the Windows session this process runs in
+     * @details Sets att_flag_SESSION_INACTIVE while the session is locked or
+     *          not the active (connected) session, e.g. after a user switch
+     */
+    void Check_SessionActive();
+
+    /**
      * @brief Converts action and reason to a formatted message string
      * @param action The action type to be performed
      * @param reason The reason for the action
@@ -187,6 +196,12 @@ private:
      * @details Main state machine processing function that handles state logic
      */
     void UpdateState();
+
+    /**
+     * @brief Whether the state machine runs this cycle: not while the server has paused
+     *        the client, except to handle a session lock or switch
+     */
+    bool StateMachineShouldRun();
 
     // State Machine Methods
     /**
@@ -242,6 +257,12 @@ private:
      * @param nextState Reference to store the next state to transition to
      */
     void State_SYSTEM_PAUSE(NormalClinetStates &nextState);
+
+    /**
+     * @brief Handles SESSION_INACTIVE state operations
+     * @param nextState Reference to store the next state to transition to
+     */
+    void State_SESSION_INACTIVE(NormalClinetStates &nextState);
 
 public:
     /**

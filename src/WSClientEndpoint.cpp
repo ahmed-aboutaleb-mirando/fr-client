@@ -116,6 +116,13 @@ WSClientEndpoint::~WSClientEndpoint()
  */
 void WSClientEndpoint::on_open(client *ws_client, websocketpp::connection_hdl ws_hdl)
 {
+    if (!IsCurrentConnection(ws_hdl))
+    {
+        // A replaced connection opened late: close it instead of leaving it open on its own
+        websocketpp::lib::error_code err_code;
+        att_client_endpoint.close(ws_hdl, websocketpp::close::status::normal, "Superseded", err_code);
+        return;
+    }
     // Update connection status to "open"
     att_connection_statuse = CONNECTION_OPEN;
 #ifdef DEBUG_MODE
@@ -133,10 +140,13 @@ void WSClientEndpoint::on_open(client *ws_client, websocketpp::connection_hdl ws
  */
 void WSClientEndpoint::on_close(client *ws_client, websocketpp::connection_hdl ws_hdl)
 {
+    // A replaced connection closing late must not close or mark the current one
+    if (!IsCurrentConnection(ws_hdl))
+        return;
     // Create an error code object for capturing potential errors
     websocketpp::lib::error_code err_code;
     // Close the connection gracefully
-    att_client_endpoint.close(att_connection_hdl, websocketpp::close::status::normal, "Closing connection", err_code);
+    att_client_endpoint.close(ws_hdl, websocketpp::close::status::normal, "Closing connection", err_code);
 #ifdef DEBUG_MODE
     // Update connection status to "close"
     std::cout << "connection is close" << std::endl;
@@ -151,6 +161,8 @@ void WSClientEndpoint::on_close(client *ws_client, websocketpp::connection_hdl w
  */
 void WSClientEndpoint::on_fail(client *ws_client, websocketpp::connection_hdl ws_hdl)
 {
+    if (!IsCurrentConnection(ws_hdl))
+        return; // a replaced connection: not the current status
     // Update connection status to "fail"
     att_connection_statuse = CONNECTION_FAIL;
 #ifdef DEBUG_MODE
@@ -158,6 +170,14 @@ void WSClientEndpoint::on_fail(client *ws_client, websocketpp::connection_hdl ws
     std::cout << "connection is fail" << std::endl;
 #endif
 }
+
+bool WSClientEndpoint::IsCurrentConnection(websocketpp::connection_hdl ws_hdl)
+{
+    std::lock_guard<std::mutex> lock(att_connection_mutex);
+    // connection_hdl is a weak_ptr: two handles are the same connection when neither owner orders before the other
+    return !ws_hdl.owner_before(att_connection_hdl) && !att_connection_hdl.owner_before(ws_hdl);
+}
+
 /**
  * @brief Handles incoming messages from the WebSocket server.
  * @param ws_hdl Connection handle for the WebSocket connection.
@@ -200,8 +220,14 @@ void WSClientEndpoint::Connect_Server()
 
         if (!err_code && att_connection)
         {
-            // Store the connection handle for future operations
-            att_connection_hdl = att_connection->get_handle();
+            {
+                std::lock_guard<std::mutex> lock(att_connection_mutex);
+                // Store the connection handle for future operations
+                att_connection_hdl = att_connection->get_handle();
+                // New attempt: a CLOSE/FAIL left by the previous connection (e.g. Disconnect_Server
+                // on a session lock) must not make SERVER_CONNECTING treat this one as failed.
+                att_connection_statuse = NOT_CONNECTED;
+            }
             // Bind the open event handler
             att_connection->set_open_handler(websocketpp::lib::bind(&WSClientEndpoint::on_open, this, &att_client_endpoint, websocketpp::lib::placeholders::_1));
             // Bind the close event handler

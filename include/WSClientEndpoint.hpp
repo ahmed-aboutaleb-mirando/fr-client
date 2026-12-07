@@ -4,6 +4,7 @@
 #include "Datatypes.hpp"
 #include <websocketpp/config/asio_no_tls_client.hpp>
 #include <websocketpp/client.hpp>
+#include <mutex>
 #include "ISendMessageStrategy.hpp"
 
 // Alias for the WebSocket++ client with ASIO non-TLS configuration
@@ -25,6 +26,7 @@ private:
     std::atomic<receive_status_t> att_received_flag;
     client::connection_ptr att_connection; ///< Connection pointer for the WebSocket
     websocketpp::connection_hdl att_connection_hdl; ///< Connection handle for WebSocket operations
+    std::mutex att_connection_mutex; ///< Guards att_connection_hdl between Connect_Server and the ASIO thread's handlers
     ISendMessageStrategy *att_SendMessageStrategy; ///< Strategy for sending messages in a specific format
     std::function<void(std::string)> att_receive_message_handler; ///< Callback for handling received messages
 private:
@@ -55,6 +57,12 @@ protected:
      * @param ws_hdl Connection handle for the WebSocket connection.
      */
     virtual void on_fail(client *ws_client, websocketpp::connection_hdl ws_hdl);
+
+    /**
+     * @brief Whether ws_hdl is the connection made by the latest Connect_Server.
+     * Events of a connection that was replaced arrive late and must not change the status.
+     */
+    bool IsCurrentConnection(websocketpp::connection_hdl ws_hdl);
 
     /**
      * @brief Handler for receiving a message from the WebSocket.
