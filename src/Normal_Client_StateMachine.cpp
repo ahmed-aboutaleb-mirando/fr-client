@@ -127,10 +127,11 @@ void NORMAL_CLIENT::State_SERVER_CONNECTING(NormalClinetStates &nextState)
     }
     else if (att_flag_INTERNET_AVAILABLE.load(std::memory_order_relaxed) == SET)
     {
-        // // Internet connection needs to be established first
-        // // DEBUG_LOG("Transition to INTERNET_AVAILABLE: Internet is available.");
-        // // Disconnect_Server(__CONNECTION_ERROR_CODE, __ActionReason2String_message(ACTION_ERROR, REASON_CONNECT_TO_INTERNET));
-        // nextState = NormalClinetStates::INTERNET_AVAILABLE;
+        // Stay here while the internet is reachable, but make sure its countdown runs:
+        // internet found while a connection attempt is still pending would otherwise never
+        // start it, and a countdown whose sign out failed starts again.
+        // StartFaultCountdown does nothing while this fault is already counting down.
+        StartFaultCountdown(REASON_CONNECT_TO_INTERNET);
     }
     else if (Get_ConnectionStatuse() == CONNECTION_FAIL || Get_ConnectionStatuse() == CONNECTION_CLOSE)
     {

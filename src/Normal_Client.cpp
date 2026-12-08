@@ -13,6 +13,21 @@
 
 #include "Normal_Client.hpp"
 #include "Logger.hpp"
+#ifdef _WIN32
+#include <lmcons.h> // UNLEN
+#endif
+
+namespace
+{
+/// Counts one more bad poll of a connection check. True once `needed` bad polls came in a
+/// row; the caller resets the count on a good poll.
+bool BadCheckConfirmed(uint8_t &bad_checks, uint8_t needed)
+{
+    if (bad_checks < needed)
+        bad_checks++;
+    return bad_checks >= needed;
+}
+} // namespace
 
 /**
  * @brief Handles the closing of the WebSocket connection.
@@ -72,17 +87,23 @@ fun_status_t NORMAL_CLIENT::ReasonResumeClient()
 std::string NORMAL_CLIENT::GetClientName()
 {
 #ifdef _WIN32
-    char username[256];
-    DWORD username_len = sizeof(username);
-    // Get the username on Windows
-    if (GetUserNameA(username, &username_len))
+    // Wide API, then UTF-8: GetUserNameA gives the system code page (e.g. CP-1256 for an
+    // Arabic name), which is invalid UTF-8 and makes the frame's JSON serialization throw.
+    wchar_t username[UNLEN + 1];
+    DWORD username_len = UNLEN + 1;
+    if (GetUserNameW(username, &username_len))
     {
-        return std::string(username);
+        // -1: convert up to and including the terminating null
+        int utf8_len = WideCharToMultiByte(CP_UTF8, 0, username, -1, nullptr, 0, nullptr, nullptr);
+        if (utf8_len > 1)
+        {
+            std::string utf8_name(utf8_len, '\0');
+            WideCharToMultiByte(CP_UTF8, 0, username, -1, &utf8_name[0], utf8_len, nullptr, nullptr);
+            utf8_name.resize(utf8_len - 1); // drop the terminating null
+            return utf8_name;
+        }
     }
-    else
-    {
-        return "unknown_user";
-    }
+    return "unknown_user";
 #else
     const char *username = getenv("USER");
     // Get the username on Unix-based systems
@@ -112,15 +133,19 @@ void NORMAL_CLIENT::Check_InternetReachable()
     // Check internet connection by attempting to connect to Google
     if (InternetCheckConnection("https://www.google.com", FLAG_ICC_FORCE_CONNECTION, 0) || InternetCheckConnection("https://www.youtube.com", FLAG_ICC_FORCE_CONNECTION, 0) || InternetCheckConnection("https://www.ultralytics.com", FLAG_ICC_FORCE_CONNECTION, 0))
     {
-        // Set the internet available flag
-        att_flag_INTERNET_AVAILABLE.store(SET, std::memory_order_relaxed);
-        DEBUG_LOG("******************Check Internet Reachable*********************");
-        DEBUG_LOG("Internet is available!");
-        DEBUG_LOG("**************************************************");
+        // Set the internet available flag once FAULT_CONFIRM_CHECKS polls in a row reached it
+        if (BadCheckConfirmed(att_internet_bad_checks, FAULT_CONFIRM_CHECKS))
+        {
+            att_flag_INTERNET_AVAILABLE.store(SET, std::memory_order_relaxed);
+            DEBUG_LOG("******************Check Internet Reachable*********************");
+            DEBUG_LOG("Internet is available!");
+            DEBUG_LOG("**************************************************");
+        }
     }
     else
     {
         // Unset the internet available flag
+        att_internet_bad_checks = 0;
         att_flag_INTERNET_AVAILABLE.store(UNSET, std::memory_order_relaxed);
         ClearFault(REASON_CONNECT_TO_INTERNET);
     }
@@ -157,15 +182,19 @@ void NORMAL_CLIENT::Check_CameraRemoved()
 
     if (att_MFinfo.deviceCount == 0)
     {
-        DEBUG_LOG("******************Check Camera Removed*********************");
-        DEBUG_LOG("Camera is not available");
-        DEBUG_LOG("**************************************************");
-        // Set the camera not available flag
-        att_flag_CAMERA_NOT_AVALBLE.store(SET, std::memory_order_relaxed);
+        // Set the camera not available flag once FAULT_CONFIRM_CHECKS polls in a row found no camera
+        if (BadCheckConfirmed(att_camera_bad_checks, FAULT_CONFIRM_CHECKS))
+        {
+            DEBUG_LOG("******************Check Camera Removed*********************");
+            DEBUG_LOG("Camera is not available");
+            DEBUG_LOG("**************************************************");
+            att_flag_CAMERA_NOT_AVALBLE.store(SET, std::memory_order_relaxed);
+        }
     }
     else
     {
         // Unset the camera not available flag
+        att_camera_bad_checks = 0;
         att_flag_CAMERA_NOT_AVALBLE.store(UNSET, std::memory_order_relaxed);
         ClearFault(REASON_CAMERA_NOT_ATTACH);
     }
@@ -214,19 +243,23 @@ void NORMAL_CLIENT::Check_EthernetRemoved()
                 {
                     if (pAdapter->OperStatus != IfOperStatusUp)
                     {
-                        DEBUG_LOG("******************Check Ethernet Removed*********************");
-                        DEBUG_LOG("Adapter Name: " + std::string(pAdapterAddresses->AdapterName));
+                        // Set the ethernet cable removed flag once FAULT_CONFIRM_CHECKS polls in a row saw it down
+                        if (BadCheckConfirmed(att_ethernet_bad_checks, FAULT_CONFIRM_CHECKS))
+                        {
+                            DEBUG_LOG("******************Check Ethernet Removed*********************");
+                            DEBUG_LOG("Adapter Name: " + std::string(pAdapterAddresses->AdapterName));
 
-                        DEBUG_LOG("Type: " + std::to_string(pAdapterAddresses->IfType));
-                        DEBUG_LOG("FirstDnsServerAddress: " + std::string(ipv4_buffer));
-                        DEBUG_LOG("Status: " + std::to_string(pAdapterAddresses->OperStatus));
-                        DEBUG_LOG("**************************************************");
-                        // Set the ethernet cable removed flag
-                        att_flag_ETHERNET_CABLE_REMOVED.store(SET, std::memory_order_relaxed);
+                            DEBUG_LOG("Type: " + std::to_string(pAdapterAddresses->IfType));
+                            DEBUG_LOG("FirstDnsServerAddress: " + std::string(ipv4_buffer));
+                            DEBUG_LOG("Status: " + std::to_string(pAdapterAddresses->OperStatus));
+                            DEBUG_LOG("**************************************************");
+                            att_flag_ETHERNET_CABLE_REMOVED.store(SET, std::memory_order_relaxed);
+                        }
                     }
                     else
                     {
                         // Unset the ethernet cable removed flag
+                        att_ethernet_bad_checks = 0;
                         att_flag_ETHERNET_CABLE_REMOVED.store(UNSET, std::memory_order_relaxed);
                         ClearFault(REASON_CABLE_REMOVE);
                     }
@@ -562,7 +595,16 @@ void NORMAL_CLIENT::Task_HandleCameraAndServerConnection()
     {
         if (StateMachineShouldRun())
         {
-            UpdateState();
+            try
+            {
+                UpdateState();
+            }
+            catch (const std::exception &e)
+            {
+                // An uncaught exception would end the process and stop all monitoring:
+                // drop this cycle and run the same state again
+                DEBUG_LOG(std::string("State machine cycle failed: ") + e.what());
+            }
             // Several states loop without blocking; yield so the thread does not spin a full core.
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
@@ -650,7 +692,14 @@ void NORMAL_CLIENT::Task_HandleCameraAndServerConnection(std::atomic<bool> &runn
         }
         if (StateMachineShouldRun())
         {
-            UpdateState();
+            try
+            {
+                UpdateState();
+            }
+            catch (const std::exception &e)
+            {
+                DEBUG_LOG(std::string("State machine cycle failed: ") + e.what());
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         else

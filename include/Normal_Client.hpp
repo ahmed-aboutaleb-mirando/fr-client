@@ -111,6 +111,14 @@ private:
     std::atomic<flag_status_t> att_flag_CLINET_PAUSE;           ///< Client pause/resume status flag
     std::atomic<flag_status_t> att_flag_SESSION_INACTIVE;       ///< SET while this process's session is locked or not active
 
+    /// The internet, cable and camera checks raise their flag only after this many bad polls
+    /// in a row (one poll a second or slower), so a one-off glitch such as a switch port flap
+    /// or a USB camera re-enumerating does not start an uncancellable sign out.
+    static constexpr uint8_t FAULT_CONFIRM_CHECKS = 3;
+    uint8_t att_internet_bad_checks = 0; ///< Polls in a row that reached the internet (Check_InternetReachable only)
+    uint8_t att_ethernet_bad_checks = 0; ///< Polls in a row that saw the LAN adapter down (Check_EthernetRemoved only)
+    uint8_t att_camera_bad_checks = 0;   ///< Polls in a row that found no camera (Check_CameraRemoved only)
+
     // System information structures
     adapter_info_t att_AdapterAddresses; ///< Network adapter information
     MF_info_t att_MFinfo = {nullptr, nullptr, 0}; ///< Media Foundation device information

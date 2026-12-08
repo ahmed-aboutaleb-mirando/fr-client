@@ -35,7 +35,10 @@ constexpr  uint8_t 	Max_Camera_indexs=10;
 // Resolution dimensions (width and height for various resolutions)
 constexpr uint8_t WIDTH = 0;
 constexpr uint8_t HIGHT = 1;
+// Indexed by image_resolution_t, whose first value is NULL_RES: keep a row for it so SD,
+// HD and FHD each get their own size (the table used to start at SD, one row off).
 constexpr uint16_t RESOLUTION_TABLE[4][2] = {
+	/*NULL_RES*/ {0, 0}, // never applied: Start_Camera skips NULL_RES
 	/*SD*/ {640, 480},
 	/*HD*/ {1280, 720},
 	/*FHD*/ {1920, 1080}};
@@ -302,8 +305,9 @@ fun_status_t CAMERA_MANAGER::Stop_Camera()
 {
 	fun_status_t local_Fun_Statuse = FUN_OK;
 
-	// Release the camera if it is open
-	if (att_camera_statuse == CAMERA_OPEN)
+	// Release the camera if it is open. Ask the capture, not att_camera_statuse: a failed
+	// read sets the status to CAMERA_CLOSE without releasing, which would keep the camera held.
+	if (this->att_video_capture.isOpened())
 	{
 		this->att_video_capture.release();
 	}
