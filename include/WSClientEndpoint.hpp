@@ -32,8 +32,6 @@ private:
     std::function<void(std::string)> att_receive_message_handler; ///< Callback for handling received messages
     std::chrono::steady_clock::time_point att_last_ping; ///< When send() last pinged the server (state-machine thread only)
 private:
-    /// Frames are skipped while more than this many bytes wait in the send queue
-    static constexpr size_t MAX_BUFFERED_BYTES = 1024 * 1024;
     /// How often send() pings the server, and how long a pong may take before the connection counts as dead.
     /// The interval must be longer than the timeout: websocketpp cancels the pending pong timer on every ping.
     static constexpr long PING_INTERVAL_MS = 15000;

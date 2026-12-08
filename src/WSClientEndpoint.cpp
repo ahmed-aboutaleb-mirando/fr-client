@@ -321,13 +321,17 @@ void WSClientEndpoint::send(std::string message)
             att_client_endpoint.ping(hdl, "", ping_err);
         }
 
-        // The server or link is not keeping up: drop this frame instead of queuing it.
-        // websocketpp's send queue has no limit, so a stalled link would grow it until
-        // the client runs out of memory. The next frame replaces this one anyway.
-        if (con->get_buffered_amount() > MAX_BUFFERED_BYTES)
+        // The previous frame is still waiting: the server or link is slower than the frame
+        // rate, so drop this frame instead of queuing it (the next frame replaces it anyway).
+        // get_buffered_amount() counts only messages not yet handed to the socket, so at most
+        // one frame waits while another is being written. This keeps websocketpp's unbounded
+        // queue from growing on a stalled link, and keeps a ping behind at most two frames:
+        // behind the old 1 MB backlog a slow upload (0.5 Mbit/s in testing) delayed the pong
+        // past PONG_TIMEOUT_MS and dropped a healthy connection every ~30 s.
+        if (con->get_buffered_amount() > 0)
         {
 #ifdef DEBUG_MODE
-            std::cout << "> Send queue full (" << con->get_buffered_amount() << " bytes): frame dropped" << std::endl;
+            std::cout << "> Previous frame not sent yet (" << con->get_buffered_amount() << " bytes waiting): frame dropped" << std::endl;
 #endif
             return;
         }

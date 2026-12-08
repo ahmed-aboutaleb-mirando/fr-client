@@ -43,6 +43,12 @@ constexpr uint16_t RESOLUTION_TABLE[4][2] = {
 	/*HD*/ {1280, 720},
 	/*FHD*/ {1920, 1080}};
 
+// JPEG quality of the frames sent to the server (OpenCV's default, used before, is 95).
+// 80 makes a 720p frame about 60% smaller, and with it the upload each PC needs and the
+// server's work per frame. On a real camera frame the server's face detection score did not
+// change and the recognition embedding stayed 0.996 similar to the one at quality 95.
+constexpr int JPEG_QUALITY = 80;
+
 // Base64 encoding character set
 constexpr char base64_chars[65] =
 	"ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -357,7 +363,7 @@ fun_status_t CAMERA_MANAGER::Get_ImageBase64Encoding(std::string &encoding_image
 	if (!att_capture_image.empty())
 	{
 		// Compress the image to JPEG format
-		if (!cv::imencode(".jpg", att_capture_image.clone(), binary_image))
+		if (!cv::imencode(".jpg", att_capture_image.clone(), binary_image, std::vector<int>{cv::IMWRITE_JPEG_QUALITY, JPEG_QUALITY}))
 		{
 #ifdef DEBUG_MODE
 			std::cerr << "Failed to encode image!" << std::endl;
