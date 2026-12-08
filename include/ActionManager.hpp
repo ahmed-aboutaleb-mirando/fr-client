@@ -79,6 +79,22 @@ private:
     std::chrono::steady_clock::time_point att_signout_grace_saved_at; ///< When att_signout_grace_left was last saved
 
     void FaultCountdownLoop();
+
+    /* Session end (sign out / lock): run on their own thread, one at a time. Before the
+     * OS call, BeforeSessionEnd tells the server why, which may wait for its reply; the
+     * WebSocket thread, where server actions arrive, cannot wait for that itself. */
+    std::mutex att_session_end_mutex;          ///< Guards the att_session_end_* members below
+    std::condition_variable att_session_end_cv;
+    std::thread att_session_end_thread;        ///< Runs SessionEndLoop, started on first use
+    bool att_session_end_stop = false;
+    bool att_session_end_pending = false;      ///< A sign out / lock is waiting to run
+    action_t att_session_end_action = NO_ACTION;
+    reasons_t att_session_end_reason = REASON_EMPTY;
+
+    void RequestSessionEnd(action_t action, reasons_t reason);
+    void SessionEndLoop();
+    fun_status_t SignOutNow();    ///< The OS sign out itself
+    fun_status_t LockScreenNow(); ///< The OS screen lock itself
     /// Time a sign-out fault raised now gets. Caller holds att_fault_mutex.
     std::chrono::steady_clock::duration SignOutGrace(std::chrono::steady_clock::time_point now) const;
 
@@ -97,8 +113,18 @@ protected:
      *
      * These methods provide common reasons for lock screen and signed out cases.
      */
-    fun_status_t __Signed_Out(); ///< Signed out action
-    fun_status_t __Lock_Screen(); ///< Lock screen action
+    fun_status_t __Signed_Out(reasons_t reason); ///< Signed out action (queued, see SessionEndLoop)
+    fun_status_t __Lock_Screen(reasons_t reason); ///< Lock screen action (queued, see SessionEndLoop)
+
+    /**
+     * @brief Called on the session-end thread just before the user is signed out or the
+     * screen is locked, e.g. to close the server connection with this action and reason.
+     */
+    virtual void BeforeSessionEnd(action_t action, reasons_t reason) {}
+
+    /// Stops the session-end thread; a derived class whose BeforeSessionEnd uses its own
+    /// members calls it in its destructor. Safe to call more than once.
+    void StopSessionEndThread();
     /**
      * @brief System actions.
      *

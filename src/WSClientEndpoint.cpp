@@ -143,6 +143,12 @@ void WSClientEndpoint::on_close(client *ws_client, websocketpp::connection_hdl w
     // A replaced connection closing late must not close or mark the current one
     if (!IsCurrentConnection(ws_hdl))
         return;
+    {
+        // Wake Disconnect_Server_And_Wait: the close handshake is over
+        std::lock_guard<std::mutex> lock(att_close_mutex);
+        att_close_done = true;
+    }
+    att_close_cv.notify_all();
     // Create an error code object for capturing potential errors
     websocketpp::lib::error_code err_code;
     // Close the connection gracefully
@@ -163,6 +169,11 @@ void WSClientEndpoint::on_fail(client *ws_client, websocketpp::connection_hdl ws
 {
     if (!IsCurrentConnection(ws_hdl))
         return; // a replaced connection: not the current status
+    {
+        std::lock_guard<std::mutex> lock(att_close_mutex);
+        att_close_done = true;
+    }
+    att_close_cv.notify_all();
     // Update connection status to "fail"
     att_connection_statuse = CONNECTION_FAIL;
 #ifdef DEBUG_MODE
@@ -267,6 +278,27 @@ void WSClientEndpoint::Disconnect_Server(uint16_t code, const std::string &reaso
     att_client_endpoint.close(att_connection_hdl, code, reason, err_code);
     // Whether close() succeeded or the connection was already gone, it is closed now.
     att_connection_statuse = CONNECTION_CLOSE;
+}
+
+bool WSClientEndpoint::Disconnect_Server_And_Wait(uint16_t code, const std::string &reason, std::chrono::milliseconds max_wait)
+{
+    // Nothing open to close, or called from the WebSocket thread, which has to write the
+    // close frame itself and so cannot wait for it
+    const bool on_ws_thread = att_client_thread && att_client_thread->get_id() == std::this_thread::get_id();
+    if (att_connection_statuse != CONNECTION_OPEN || on_ws_thread)
+    {
+        Disconnect_Server(code, reason);
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(att_close_mutex);
+        att_close_done = false;
+    }
+    Disconnect_Server(code, reason);
+    // on_close runs once the server has answered our close frame, so it has the reason
+    std::unique_lock<std::mutex> lock(att_close_mutex);
+    return att_close_cv.wait_for(lock, max_wait, [this]
+                                 { return att_close_done; });
 }
 
 /**

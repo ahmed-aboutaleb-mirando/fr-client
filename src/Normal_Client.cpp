@@ -17,6 +17,10 @@
 #include <lmcons.h> // UNLEN
 #endif
 
+// C++14: std::chrono::milliseconds(...) binds these to a reference, so they need a definition
+constexpr long NORMAL_CLIENT::SESSION_END_CLOSE_WAIT_MS;
+constexpr long NORMAL_CLIENT::SESSION_END_HOLD_MS;
+
 namespace
 {
 /// Counts one more bad poll of a connection check. True once `needed` bad polls came in a
@@ -77,6 +81,21 @@ fun_status_t NORMAL_CLIENT::ReasonResumeClient()
     // Unset the client pause flag
     att_flag_CLINET_PAUSE = UNSET;
     return local_fun_statuse;
+}
+
+/**
+ * @brief Closes the server connection with this action and reason, and waits for the
+ * server's answer, before the user is signed out or the screen locked. A forced sign out
+ * kills this process at once: without this the server sees only code 1006, no reason.
+ */
+void NORMAL_CLIENT::BeforeSessionEnd(action_t action, reasons_t reason)
+{
+    const long long now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    att_session_end_hold_until_ms.store(now_ms + SESSION_END_HOLD_MS, std::memory_order_relaxed);
+    const bool answered = Disconnect_Server_And_Wait(__SESSION_END_CODE, __ActionReason2String_message(action, reason),
+                                                     std::chrono::milliseconds(SESSION_END_CLOSE_WAIT_MS));
+    DEBUG_LOG(std::string("Closed the server connection before the session ends: ") +
+              (answered ? "server answered" : "no answer (or no open connection)"));
 }
 
 /**
@@ -495,6 +514,8 @@ NORMAL_CLIENT::NORMAL_CLIENT(
  */
 NORMAL_CLIENT::~NORMAL_CLIENT()
 {
+    // BeforeSessionEnd uses this object: stop its thread before anything is destroyed
+    StopSessionEndThread();
     Stop_Camera();
     Disconnect_Server();
     if (att_MFinfo.attributes != nullptr)
@@ -519,15 +540,28 @@ void NORMAL_CLIENT::UpdateState()
     {
         DEBUG_LOG("Transition to SESSION_INACTIVE: session is locked or inactive.");
         Stop_Camera();
-        Disconnect_Server();
+        // Already closed with its reason if the client locked the screen itself
+        Disconnect_Server(1000, "Session locked or inactive");
         att_sending_data.erase("image");
         att_encoding_capture_frame.clear();
         // A no-face / wrong-user streak from before the lock must not count after the unlock
         ResetDetectionCounters();
         // The server's pause belonged to the connection just closed
         att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);
+        // The lock happened: an unlock reconnects at once, not after the session-end hold
+        att_session_end_hold_until_ms.store(0, std::memory_order_relaxed);
         setState(NormalClinetStates::SESSION_INACTIVE);
         return;
+    }
+    // Signing out or locking: the connection was closed on purpose, do not reconnect
+    const long long hold_until = att_session_end_hold_until_ms.load(std::memory_order_relaxed);
+    if (hold_until != 0)
+    {
+        const long long now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (now_ms < hold_until)
+            return;
+        DEBUG_LOG("Session did not end: resuming the state machine");
+        att_session_end_hold_until_ms.store(0, std::memory_order_relaxed);
     }
     // State machine implementation using switch-case
     switch (currentState)

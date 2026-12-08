@@ -121,7 +121,7 @@ void NORMAL_CLIENT::State_SERVER_CONNECTING(NormalClinetStates &nextState)
     {
         // Physical connection lost - handle ethernet disconnection
         DEBUG_LOG("Transition to ETHERNET_REMOVED: Ethernet cable is removed.");
-        Disconnect_Server(__CONNECTION_ERROR_CODE, __ActionReason2String_message(ACTION_ERROR, REASON_CAMERA_NOT_ATTACH));
+        Disconnect_Server(__CONNECTION_ERROR_CODE, __ActionReason2String_message(ACTION_ERROR, REASON_CABLE_REMOVE));
         Stop_Camera();
         nextState = NormalClinetStates::ETHERNET_REMOVED;
     }

@@ -36,6 +36,8 @@
 #include "StringSendMessageStrategy.hpp"
 #include "ActionManager.hpp"
 #define __CONNECTION_ERROR_CODE 4000
+/// Close code sent before a sign out or lock; the reason names the action and its cause
+#define __SESSION_END_CODE 1000
 /**
  * @class NORMAL_CLIENT
  * @brief Main client class that orchestrates face recognition and object detection operations
@@ -115,6 +117,15 @@ private:
     /// in a row (one poll a second or slower), so a one-off glitch such as a switch port flap
     /// or a USB camera re-enumerating does not start an uncancellable sign out.
     static constexpr uint8_t FAULT_CONFIRM_CHECKS = 3;
+
+    /// How long the server may take to answer the close sent before a sign out or lock
+    static constexpr long SESSION_END_CLOSE_WAIT_MS = 1000;
+    /// After that close the state machine holds this long, so it does not reconnect (or
+    /// start a "cannot connect to server" countdown) while the session ends. If the sign
+    /// out or lock failed, it then reconnects as after any lost connection.
+    static constexpr long SESSION_END_HOLD_MS = 5000;
+    /// steady_clock time (ms) until which the state machine holds; 0: not holding
+    std::atomic<long long> att_session_end_hold_until_ms{0};
     uint8_t att_internet_bad_checks = 0; ///< Polls in a row that reached the internet (Check_InternetReachable only)
     uint8_t att_ethernet_bad_checks = 0; ///< Polls in a row that saw the LAN adapter down (Check_EthernetRemoved only)
     uint8_t att_camera_bad_checks = 0;   ///< Polls in a row that found no camera (Check_CameraRemoved only)
@@ -138,6 +149,13 @@ private:
      * @see ActionManager::ReasonResumeClient()
      */
     fun_status_t ReasonResumeClient() override;
+
+    /**
+     * @brief Closes the server connection with the action and reason before the session
+     * ends, so the server logs them instead of code 1006 with no reason.
+     * @see ActionManager::BeforeSessionEnd()
+     */
+    void BeforeSessionEnd(action_t action, reasons_t reason) override;
 
     /**
      * @brief WebSocket connection close handler

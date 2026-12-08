@@ -39,6 +39,7 @@ ActionManager::ActionManager() : att_lock_screen_wrong_user_threshold(0), att_lo
 
 ActionManager::~ActionManager()
 {
+    StopSessionEndThread();
     {
         std::lock_guard<std::mutex> lock(att_fault_mutex);
         att_fault_thread_stop = true;
@@ -319,7 +320,7 @@ fun_status_t ActionManager::ReasonWrongUser()
         // Threshold reached: dismiss the warning, then lock the screen
         att_wrong_user_popup.Close();
         att_wrong_user_popup_shown = false;
-        if (__Lock_Screen() == FUN_ERROR)
+        if (__Lock_Screen(REASON_WRONG_USER) == FUN_ERROR)
         {
             local_fun_statuse = FUN_ERROR;
         }
@@ -356,7 +357,7 @@ fun_status_t ActionManager::ReasonNoFace()
         // Threshold reached: dismiss the warning, then lock the screen
         att_no_face_popup.Close();
         att_no_face_popup_shown = false;
-        if (__Lock_Screen() == FUN_ERROR)
+        if (__Lock_Screen(REASON_NO_FACE) == FUN_ERROR)
         {
             local_fun_statuse = FUN_ERROR;
         }
@@ -388,7 +389,7 @@ fun_status_t ActionManager::ReasonPhoneDetection()
     fun_status_t local_fun_statuse = FUN_OK;
     // Attempt to sign out the user
     DEBUG_LOG("Detect Phone");
-    if (__Signed_Out() == FUN_ERROR)
+    if (__Signed_Out(REASON_PHONE_DETECTION) == FUN_ERROR)
     {
         local_fun_statuse = FUN_ERROR;
     }
@@ -408,7 +409,7 @@ fun_status_t ActionManager::ReasonSpoofImage()
     if (att_signed_out_spoof_image_accumulated >= att_signed_out_spoof_image_threshold)
     {
         // If threshold is reached, attempt to sign out the user
-        if (__Signed_Out() == FUN_ERROR)
+        if (__Signed_Out(REASON_SPOOF_IMAGE) == FUN_ERROR)
         {
             local_fun_statuse = FUN_ERROR;
         }
@@ -478,7 +479,7 @@ fun_status_t ActionManager::ReasonCableRemove()
     if (att_error_cable_remove_accumulated >= att_error_cable_remove_threshold)
     {
         // If threshold is reached, attempt to sign out
-        if (__Signed_Out() == FUN_ERROR)
+        if (__Signed_Out(REASON_CABLE_REMOVE) == FUN_ERROR)
         {
             local_fun_statuse = FUN_ERROR;
         }
@@ -503,7 +504,7 @@ fun_status_t ActionManager::ReasonCameraNotAttach()
     fun_status_t local_function_status = FUN_OK;
     DEBUG_LOG("Camera not attach");
     // Check if the client is signed out
-    if (__Signed_Out() == FUN_ERROR)
+    if (__Signed_Out(REASON_CAMERA_NOT_ATTACH) == FUN_ERROR)
     {
         local_function_status = FUN_ERROR;
     }
@@ -520,7 +521,7 @@ fun_status_t ActionManager::ReasonConnectToInternet()
     fun_status_t local_function_status = FUN_OK;
     DEBUG_LOG("Connected to Internet");
     // Check if the client is signed out
-    if (__Signed_Out() == FUN_ERROR)
+    if (__Signed_Out(REASON_CONNECT_TO_INTERNET) == FUN_ERROR)
     {
         local_function_status = FUN_ERROR;
     }
@@ -537,7 +538,7 @@ fun_status_t ActionManager::ReasonCannotConnectToServer()
     fun_status_t local_function_status = FUN_OK;
     DEBUG_LOG("Can't Connect to server");
     // Lock the screen if there is an error
-    if (__Lock_Screen() == FUN_ERROR)
+    if (__Lock_Screen(REASON_CANNOT_CONNECT_TO_SERVER) == FUN_ERROR)
     {
         local_function_status = FUN_ERROR;
     }
@@ -554,7 +555,7 @@ fun_status_t ActionManager::ReasonCannotStartCamera()
     fun_status_t local_function_status = FUN_OK;
     DEBUG_LOG("Can't Start Camera");
     // Lock the screen if there is an error
-    if (__Lock_Screen() == FUN_ERROR)
+    if (__Lock_Screen(REASON_CANNOT_START_CAMERA) == FUN_ERROR)
     {
         local_function_status = FUN_ERROR;
     }
@@ -571,7 +572,7 @@ fun_status_t ActionManager::ReasonBlockedClient()
     fun_status_t local_function_status = FUN_OK;
     DEBUG_LOG("Client Blocked");
     // Lock the screen if there is an error
-    if (__Lock_Screen() == FUN_ERROR)
+    if (__Lock_Screen(REASON_BLOCKED_CLIENT) == FUN_ERROR)
     {
         local_function_status = FUN_ERROR;
     }
@@ -587,7 +588,7 @@ fun_status_t ActionManager::ReasonClientNotAvailable()
     fun_status_t local_function_status = FUN_OK;
     DEBUG_LOG("Client Not In DataBase");
     // Check if the client is signed out
-    if (__Signed_Out() == FUN_ERROR)
+    if (__Signed_Out(REASON_CLIENT_NOT_AVAILABLE) == FUN_ERROR)
     {
         local_function_status = FUN_ERROR;
     }
@@ -599,11 +600,84 @@ fun_status_t ActionManager::ReasonClientNotAvailable()
 /*common Lock_Screen & Signed_Out*/
 
 /**
+ * @brief Signs the user out for this reason.
+ * Runs on the session-end thread (SessionEndLoop), so the caller (often the WebSocket
+ * thread) is not blocked while the server is told why the connection closes.
+ * @return FUN_OK: the sign out is queued.
+ */
+fun_status_t ActionManager::__Signed_Out(reasons_t reason)
+{
+    RequestSessionEnd(ACTION_SIGN_OUT, reason);
+    return FUN_OK;
+}
+
+/**
+ * @brief Locks the screen for this reason (see __Signed_Out).
+ * @return FUN_OK: the lock is queued.
+ */
+fun_status_t ActionManager::__Lock_Screen(reasons_t reason)
+{
+    RequestSessionEnd(ACTION_LOCK_SCREEN, reason);
+    return FUN_OK;
+}
+
+void ActionManager::RequestSessionEnd(action_t action, reasons_t reason)
+{
+    std::lock_guard<std::mutex> lock(att_session_end_mutex);
+    if (att_session_end_stop)
+        return;
+    // A sign out waiting to run is not replaced by a lock
+    if (att_session_end_pending && att_session_end_action == ACTION_SIGN_OUT && action != ACTION_SIGN_OUT)
+        return;
+    att_session_end_pending = true;
+    att_session_end_action = action;
+    att_session_end_reason = reason;
+    if (!att_session_end_thread.joinable())
+        att_session_end_thread = std::thread(&ActionManager::SessionEndLoop, this);
+    att_session_end_cv.notify_all();
+}
+
+void ActionManager::SessionEndLoop()
+{
+    std::unique_lock<std::mutex> lock(att_session_end_mutex);
+    while (true)
+    {
+        att_session_end_cv.wait(lock, [this]
+                                { return att_session_end_stop || att_session_end_pending; });
+        if (att_session_end_stop)
+            return;
+        const action_t action = att_session_end_action;
+        const reasons_t reason = att_session_end_reason;
+        att_session_end_pending = false;
+        lock.unlock();
+        // Tell the server first: once the session ends this process may be killed at once
+        BeforeSessionEnd(action, reason);
+        const fun_status_t status = (action == ACTION_SIGN_OUT) ? SignOutNow() : LockScreenNow();
+        if (status == FUN_ERROR)
+        {
+            DEBUG_LOG((action == ACTION_SIGN_OUT ? "Sign out failed" : "Lock screen failed"));
+        }
+        lock.lock();
+    }
+}
+
+void ActionManager::StopSessionEndThread()
+{
+    {
+        std::lock_guard<std::mutex> lock(att_session_end_mutex);
+        att_session_end_stop = true;
+    }
+    att_session_end_cv.notify_all();
+    if (att_session_end_thread.joinable())
+        att_session_end_thread.join();
+}
+
+/**
  * @brief Performs the sign out operation.
  * Uses platform-specific commands to sign out the user.
  * @return Status of the function execution.
  */
-fun_status_t ActionManager::__Signed_Out()
+fun_status_t ActionManager::SignOutNow()
 {
     fun_status_t local_fun_statuse = FUN_OK;
 
@@ -635,7 +709,7 @@ fun_status_t ActionManager::__Signed_Out()
  * Uses platform-specific commands to lock the screen.
  * @return Status of the function execution.
  */
-fun_status_t ActionManager::__Lock_Screen()
+fun_status_t ActionManager::LockScreenNow()
 {
     fun_status_t local_fun_statuse = FUN_OK;
     DEBUG_LOG("ActionLockScreen");
@@ -815,6 +889,14 @@ void ActionManager::FaultCountdownLoop()
         const long long left_ms = std::chrono::duration_cast<std::chrono::milliseconds>(att_fault_deadline - clock::now()).count();
         if (left_ms <= 0)
         {
+            // The fault reported to the server: the first active one that takes this action
+            reasons_t action_reason = REASON_EMPTY;
+            for (const LocalFault &f : kLocalFaults)
+                if (f.signs_out == signs_out && (att_active_faults & FaultBit(f.reason)))
+                {
+                    action_reason = f.reason;
+                    break;
+                }
             // Countdown expired: take the action. A fault that persists starts a new countdown.
             att_fault_countdown_running = false;
             att_active_faults = 0;
@@ -828,9 +910,9 @@ void ActionManager::FaultCountdownLoop()
             lock.unlock();
             DEBUG_LOG((signs_out ? "Local fault countdown expired: signing out" : "Local fault countdown expired: locking screen"));
             if (signs_out)
-                __Signed_Out();
+                __Signed_Out(action_reason);
             else
-                __Lock_Screen();
+                __Lock_Screen(action_reason);
             lock.lock();
             continue;
         }

@@ -6,6 +6,7 @@
 #include <websocketpp/client.hpp>
 #include <mutex>
 #include <chrono>
+#include <condition_variable>
 #include "ISendMessageStrategy.hpp"
 
 // Alias for the WebSocket++ client with ASIO non-TLS configuration
@@ -31,6 +32,9 @@ private:
     ISendMessageStrategy *att_SendMessageStrategy; ///< Strategy for sending messages in a specific format
     std::function<void(std::string)> att_receive_message_handler; ///< Callback for handling received messages
     std::chrono::steady_clock::time_point att_last_ping; ///< When send() last pinged the server (state-machine thread only)
+    std::mutex att_close_mutex;              ///< Guards att_close_done
+    std::condition_variable att_close_cv;    ///< Signalled when the current connection's on_close/on_fail runs
+    bool att_close_done = false;             ///< The current connection has finished closing
 private:
     /// How often send() pings the server, and how long a pong may take before the connection counts as dead.
     /// The interval must be longer than the timeout: websocketpp cancels the pending pong timer on every ping.
@@ -125,6 +129,17 @@ public:
 
 
     void Disconnect_Server(uint16_t code=1000, const std::string &reason="Client ShutDown");
+
+    /**
+     * @brief Closes the connection with this code and reason, and waits until the server
+     * has answered the close (at most max_wait).
+     *
+     * Use it before the process or session may end at once (sign out, lock): without the
+     * wait the close frame may never be written, and the server logs code 1006 with no reason.
+     * On the WebSocket thread it cannot wait (that thread writes the frame) and only closes.
+     * @return true if the close handshake finished within max_wait.
+     */
+    bool Disconnect_Server_And_Wait(uint16_t code, const std::string &reason, std::chrono::milliseconds max_wait);
     /**
      * @brief Sets the message send strategy.
      * @param SendMessageStrategy The message send strategy to use.
