@@ -4,7 +4,8 @@
  *
  * The popup runs on its own thread so the caller (WebSocket / state-machine
  * thread) never blocks while it is on screen. Show() is a no-op while a popup
- * is already open; Close() dismisses it from any thread.
+ * is already open; Close() dismisses it from any thread. A popup closes
+ * itself after 5 seconds.
  */
 
 #ifndef WARNINGPOPUP_HPP

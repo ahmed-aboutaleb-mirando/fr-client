@@ -40,13 +40,13 @@ private:
 
     /// Warns the user once half of the no-face threshold is reached; closed when a
     /// NoAction frame arrives (user is back) or when the screen is locked.
-    WarningPopup att_no_face_popup{"Face not detected",
-                                   "Please stay in front of the device and look at the camera."};
+    WarningPopup att_no_face_popup{"لم يتم اكتشاف الوجه",
+                                   "يرجى البقاء أمام الجهاز والنظر إلى الكاميرا."};
     bool att_no_face_popup_shown = false; ///< Shown once per no-face streak
 
     /// Same for the wrong-user threshold
-    WarningPopup att_wrong_user_popup{"Unrecognized user",
-                                      "You are not recognized as the user of this device. The screen will lock soon."};
+    WarningPopup att_wrong_user_popup{"مستخدم غير معروف",
+                                      "لم يتم التعرف عليك كمستخدم لهذا الجهاز. سيتم قفل الشاشة قريبًا."};
     bool att_wrong_user_popup_shown = false; ///< Shown once per wrong-user streak
 
     /* Local-fault countdown: a local fault (internet, cable, server, camera) found by this
@@ -55,7 +55,7 @@ private:
      * sign-out faults (internet, cable, camera unplugged) cannot be cleared, so once one is
      * raised the sign out always happens.
      * The same reasons sent by the server act at once (Reason* handlers), as before. */
-    static constexpr int LOCAL_FAULT_COUNTDOWN_SECONDS = 15;
+    static constexpr int LOCAL_FAULT_COUNTDOWN_SECONDS = 5;
     /** Countdown when the client finds the PC connected to the internet. Like the cable and
      * camera faults it cannot be cancelled (see kLocalFaults in ActionManager.cpp). */
     static constexpr int INTERNET_COUNTDOWN_SECONDS = 5;
@@ -74,7 +74,7 @@ private:
     bool att_fault_countdown_running = false;
     std::chrono::steady_clock::time_point att_fault_deadline;
     std::string att_fault_popup_header;        ///< Popup text without the seconds line
-    WarningPopup att_fault_popup{"Security warning", ""};
+    WarningPopup att_fault_popup{"تحذير أمني", ""};
     std::chrono::steady_clock::duration att_signout_grace_left = std::chrono::seconds(LOCAL_FAULT_COUNTDOWN_SECONDS);
     std::chrono::steady_clock::time_point att_signout_grace_saved_at; ///< When att_signout_grace_left was last saved
 

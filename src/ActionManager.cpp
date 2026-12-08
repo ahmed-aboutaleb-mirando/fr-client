@@ -610,8 +610,10 @@ fun_status_t ActionManager::__Signed_Out()
     DEBUG_LOG("ActionSignedOut");
 #ifdef RELEASE_MODE
 #ifdef _WIN32
-    // Attempt to log off the user on Windows
-    if (!ExitWindowsEx(EWX_LOGOFF, 0))
+    // Attempt to log off the user on Windows.
+    // EWX_FORCE: do not ask apps (WM_QUERYENDSESSION), so the user cannot
+    // cancel the sign out from the "apps are preventing sign out" screen.
+    if (!ExitWindowsEx(EWX_LOGOFF | EWX_FORCE, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED))
     {
         local_fun_statuse = FUN_ERROR;
     }
@@ -676,11 +678,11 @@ struct LocalFault
 const LocalFault kLocalFaults[] = {
     // Sign-out faults cannot be cancelled: disconnecting the internet, or plugging the cable
     // or camera back in, during the countdown must not let the user escape the sign out.
-    {REASON_CONNECT_TO_INTERNET, true, false, "This device is connected to the internet."},
-    {REASON_CABLE_REMOVE, true, false, "The network cable is unplugged."},
-    {REASON_CANNOT_CONNECT_TO_SERVER, false, true, "Can't reach the server."},
-    {REASON_CAMERA_NOT_ATTACH, true, false, "The camera is unplugged."},
-    {REASON_CANNOT_START_CAMERA, false, true, "The camera can't start."},
+    {REASON_CONNECT_TO_INTERNET, true, false, "هذا الجهاز متصل بالإنترنت."},
+    {REASON_CABLE_REMOVE, true, false, "كابل الشبكة غير موصول."},
+    {REASON_CANNOT_CONNECT_TO_SERVER, false, true, "تعذر الاتصال بالخادم."},
+    {REASON_CAMERA_NOT_ATTACH, true, false, "الكاميرا غير موصولة."},
+    {REASON_CANNOT_START_CAMERA, false, true, "تعذر تشغيل الكاميرا."},
 };
 
 uint32_t FaultBit(reasons_t reason) { return 1u << (uint32_t)reason; }
@@ -691,6 +693,18 @@ bool AnyFaultSignsOut(uint32_t active)
         if (f.signs_out && (active & FaultBit(f.reason)))
             return true;
     return false;
+}
+
+/// "N seconds" in Arabic: 1 and 2 have their own forms, 3-10 take the plural
+std::string ArabicSeconds(long long n)
+{
+    if (n == 1)
+        return "ثانية واحدة";
+    if (n == 2)
+        return "ثانيتين";
+    if (n <= 10)
+        return std::to_string(n) + " ثوانٍ";
+    return std::to_string(n) + " ثانية";
 }
 
 bool IsCancellable(reasons_t reason)
@@ -828,8 +842,8 @@ void ActionManager::FaultCountdownLoop()
         for (const LocalFault &f : kLocalFaults)
             if (att_active_faults & FaultBit(f.reason))
                 header += std::string(f.message) + "\n";
-        header += signs_out ? "\nYou will be signed out in " : "\nThe screen will lock in ";
-        const std::string text = header + std::to_string(seconds_left) + " seconds.";
+        header += signs_out ? "\nسيتم تسجيل خروجك خلال " : "\nسيتم قفل الشاشة خلال ";
+        const std::string text = header + ArabicSeconds(seconds_left) + ".";
 
         if (header != att_fault_popup_header)
         {

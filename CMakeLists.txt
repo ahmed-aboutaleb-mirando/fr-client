@@ -81,6 +81,9 @@ if(MSVC)
     
     # Disable specific warnings (e.g., deprecation warnings)
     add_compile_options("/wd4996")
+
+    # Read sources as UTF-8 (the popups' Arabic text), not the system code page
+    add_compile_options("/utf-8")
 endif()
 
 # Windows-specific configurations (libraries for linking)

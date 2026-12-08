@@ -5,6 +5,8 @@
  * Windows: a topmost MessageBox on a detached thread. A thread-local CBT hook
  *          captures the box's HWND so Close() can post WM_CLOSE to it.
  * Linux:   a `zenity --warning` child process, terminated by Close().
+ *
+ * Every popup closes itself after POPUP_MAX_SECONDS.
  */
 
 #include "WarningPopup.hpp"
@@ -20,6 +22,12 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
+
+namespace
+{
+/// Longest time a popup stays on screen before it closes itself
+constexpr unsigned POPUP_MAX_SECONDS = 5;
+} // namespace
 
 #ifdef _WIN32
 
@@ -45,6 +53,13 @@ std::wstring Utf8ToWide(const std::string &s)
     return w;
 }
 
+/// Closes the MessageBox once it has been on screen for POPUP_MAX_SECONDS.
+VOID CALLBACK PopupTimeoutProc(HWND hwnd, UINT, UINT_PTR id, DWORD)
+{
+    KillTimer(hwnd, id);
+    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+}
+
 /// Captures the MessageBox window when it is first activated.
 LRESULT CALLBACK PopupCbtProc(int code, WPARAM wParam, LPARAM lParam)
 {
@@ -54,6 +69,7 @@ LRESULT CALLBACK PopupCbtProc(int code, WPARAM wParam, LPARAM lParam)
         if (!tls_popup_state->hwnd)
         {
             tls_popup_state->hwnd = (HWND)wParam;
+            SetTimer(tls_popup_state->hwnd, 1, POPUP_MAX_SECONDS * 1000, PopupTimeoutProc);
             // Close() raced with creation: close as soon as the box exists.
             if (tls_popup_state->close_requested)
                 PostMessageW(tls_popup_state->hwnd, WM_CLOSE, 0, 0);
@@ -75,7 +91,8 @@ void RunPopup(std::shared_ptr<WarningPopup::State> st, std::wstring title, std::
     if (!skip)
     {
         MessageBoxW(nullptr, text.c_str(), title.c_str(),
-                    MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND | MB_SYSTEMMODAL);
+                    MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND | MB_SYSTEMMODAL |
+                        MB_RTLREADING | MB_RIGHT); // Arabic text: right-to-left
     }
 
     if (hook)
@@ -113,8 +130,9 @@ void RunPopup(std::shared_ptr<WarningPopup::State> st, std::string title, std::s
     // Build argv before fork: only async-signal-safe calls are allowed in the child.
     std::string title_arg = "--title=" + title;
     std::string text_arg = "--text=" + text;
+    std::string timeout_arg = "--timeout=" + std::to_string(POPUP_MAX_SECONDS);
     char *const argv[] = {(char *)"zenity", (char *)"--warning", (char *)title_arg.c_str(),
-                          (char *)text_arg.c_str(), nullptr};
+                          (char *)text_arg.c_str(), (char *)timeout_arg.c_str(), nullptr};
 
     pid_t pid = fork();
     if (pid == 0)
