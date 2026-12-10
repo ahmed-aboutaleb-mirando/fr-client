@@ -92,6 +92,9 @@ if (WIN32)
         mf.lib
         mfplat.lib
         mfuuid.lib
+        strmiids.lib
+        ole32.lib
+        oleaut32.lib
         iphlpapi.lib
         wininet.lib
         wtsapi32.lib
@@ -117,6 +120,7 @@ set(__SRC
     ${SRC_PATH}/Normal_Client.cpp
     ${SRC_PATH}/Normal_Client_StateMachine.cpp
     ${SRC_PATH}/CameraManager.cpp
+    ${SRC_PATH}/CameraPolicy.cpp
     ${SRC_PATH}/WSClientEndpoint.cpp
     ${SRC_PATH}/ActionManager.cpp
     ${SRC_PATH}/WarningPopup.cpp

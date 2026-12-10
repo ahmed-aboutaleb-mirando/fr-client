@@ -5,6 +5,8 @@
 #include "Datatypes.hpp"
 #include <opencv2/core.hpp>
 #include <opencv2/videoio.hpp>
+#include <string>
+#include <vector>
 
 /**
  * @class CAMERA_MANAGER
@@ -15,15 +17,39 @@ class CAMERA_MANAGER
 {
 private:
     uint8_t att_camera_id;                         ///< ID/index of the camera to be managed.
-    uint8_t att_configured_camera_id;              ///< Index given at construction; the index scan starts over from it
     image_properties_t att_image_Properties;      ///< Properties of the captured image (e.g., resolution, brightness).
     cv::Mat att_capture_image;                    ///< Matrix to store the captured image.
     cv::VideoCapture att_video_capture;           ///< OpenCV VideoCapture object for camera operations.
     uint32_t  att_backend_video_API;
     camera_status_t att_camera_statuse;
+    bool att_camera_rejected_by_policy = false; ///< Last Start_Camera found cameras but none allowed
 
 private:
     int32_t FindCameraIndexByModelName(const std::string &targetModel);
+
+protected:
+    /**
+     * @brief Converts a Windows wide device interface path to UTF-8.
+     * @param wide_path Device path returned by Media Foundation / DirectShow.
+     * @return UTF-8 path (device paths are ASCII in practice).
+     */
+    static std::string DevicePathToString(const std::wstring &wide_path);
+
+    /**
+     * @brief Lists the OpenCV device indices accepted by the current camera policy.
+     * @param total_device_count Optional output: number of video devices enumerated,
+     *        whether allowed or not. Lets the caller distinguish "no camera attached"
+     *        from "cameras attached, but none allowed".
+     * @return Indices (in OpenCV's DirectShow enumeration order) that pass the policy.
+     */
+    std::vector<uint8_t> Find_AllowedCameraIndices(uint32_t *total_device_count = nullptr);
+
+    /**
+     * @brief True when the last Start_Camera found at least one camera but no camera
+     *        accepted by the policy.
+     */
+    bool Was_CameraRejectedByPolicy() const { return att_camera_rejected_by_policy; }
+
 public:
     /**
      * @brief Constructor to initialize the camera manager with a specified camera index.

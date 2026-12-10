@@ -16,14 +16,19 @@
 #include <mfobjects.h>
 #include <mfidl.h>
 #include <mfobjects.h>
+#include <dshow.h>
 #endif
 
 #include "CamerManager.hpp"
+#include "CameraPolicy.hpp"
 #include <opencv2/highgui.hpp>
 #ifdef DEBUG_MODE
 #include <iostream>
 #endif
 #include <opencv2/videoio/registry.hpp>
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
 
 // Constants for default camera settings
 constexpr double DEFAULT_FPS = 30.0;
@@ -65,7 +70,6 @@ static std::string base64_encode(const std::vector<uint8_t> &binary_data);
  */
 CAMERA_MANAGER::CAMERA_MANAGER(uint8_t camera_index)
 	: att_camera_id(camera_index),
-	  att_configured_camera_id(camera_index),
 	  att_image_Properties({DEFAULT_FPS, DEFAULT_BRIGHTNESS, DEFAULT_CONTRAST, DEFAULT_SATURATION, DEFAULT_RESOLUTION}),
 	  att_backend_video_API(cv::CAP_ANY),
 	  att_camera_statuse(CAMERA_CLOSE)
@@ -78,7 +82,6 @@ CAMERA_MANAGER::CAMERA_MANAGER(const std::string Camera_Model_Name)
 	  att_camera_statuse(CAMERA_CLOSE)
 {
 	att_camera_id = FindCameraIndexByModelName(Camera_Model_Name);
-	att_configured_camera_id = att_camera_id;
 }
 
 /**
@@ -89,7 +92,6 @@ CAMERA_MANAGER::CAMERA_MANAGER(const std::string Camera_Model_Name)
  */
 CAMERA_MANAGER::CAMERA_MANAGER(uint8_t camera_index, double image_fps, double image_Brightness, double image_Contrast, double image_Saturation, image_resolution_t image_Frame_Resolution)
 	: att_camera_id(camera_index),
-	  att_configured_camera_id(camera_index),
 	  att_image_Properties({image_fps, image_Brightness, image_Contrast, image_Saturation, image_Frame_Resolution}),
 	  att_backend_video_API(cv::CAP_ANY),
 	  att_camera_statuse(CAMERA_CLOSE)
@@ -102,7 +104,6 @@ CAMERA_MANAGER::CAMERA_MANAGER(const std::string Camera_Model_Name, double image
 	  att_camera_statuse(CAMERA_CLOSE)
 {
 	att_camera_id = FindCameraIndexByModelName(Camera_Model_Name);
-	att_configured_camera_id = att_camera_id;
 }
 
 /**
@@ -220,6 +221,11 @@ fun_status_t CAMERA_MANAGER::Show_video()
 /**
  * @brief Starts the camera by initializing the video capture object.
  *
+ * Only cameras accepted by the runtime policy (see CameraPolicy.hpp) are opened.
+ * The indices returned by Find_AllowedCameraIndices follow the same DirectShow
+ * enumeration order that OpenCV uses with the CAP_DSHOW backend, so a rejected
+ * camera (built-in, virtual, USB capture card, ...) can never be opened.
+ *
  * Configures the camera with the specified properties such as FPS, brightness, contrast,
  * and resolution.
  *
@@ -245,12 +251,38 @@ fun_status_t CAMERA_MANAGER::Start_Camera()
 #ifdef __linux__
 	att_backend_video_API = cv::CAP_V4L2;
 #endif
-	// Attempt to open the camera
-	if (this->att_video_capture.open(this->att_camera_id, att_backend_video_API))
+
+	// Only cameras accepted by the current policy may be opened
+	uint32_t total_device_count = 0;
+	const std::vector<uint8_t> allowed_camera_indices = Find_AllowedCameraIndices(&total_device_count);
+	att_camera_rejected_by_policy = allowed_camera_indices.empty() && total_device_count > 0;
+	if (allowed_camera_indices.empty())
 	{
+#ifdef DEBUG_MODE
+		std::cout << "No allowed camera found (" << total_device_count
+				  << " camera device(s) present; see camera policy file)." << std::endl;
+#endif
+		// Make sure no previously opened camera stays held while no allowed device is present
+		Stop_Camera();
+		return FUN_ERROR;
+	}
+
+	// Resume the scan at the current index when it is allowed, otherwise start at the first one
+	auto camera_it = std::find(allowed_camera_indices.begin(), allowed_camera_indices.end(), att_camera_id);
+	if (camera_it == allowed_camera_indices.end())
+	{
+		camera_it = allowed_camera_indices.begin();
+	}
+	const uint8_t camera_index = *camera_it;
+
+	// Attempt to open the camera
+	if (this->att_video_capture.open(camera_index, att_backend_video_API))
+	{
+		this->att_camera_id = camera_index;
+		att_camera_rejected_by_policy = false;
 
 #ifdef DEBUG_MODE
-		std::cout <<"Found Camera at Index: "<< static_cast<int>(att_camera_id) << std::endl;
+		std::cout << "Found allowed camera at Index: " << static_cast<int>(att_camera_id) << std::endl;
 #endif
 		// ToDo: Make this In sperted  method
 		//  Set camera properties
@@ -282,18 +314,16 @@ fun_status_t CAMERA_MANAGER::Start_Camera()
 	{
 #ifdef DEBUG_MODE
 		std::cout << att_video_capture.get(cv::CAP_PROP_BACKEND) << std::endl;
-		std::cout <<"Not Found Camera at Index: "<< static_cast<int>(att_camera_id) << std::endl;
+		std::cout <<"Not Found Camera at Index: "<< static_cast<int>(camera_index) << std::endl;
 #endif
-		// Try the next index next time; after the last one start over from the configured
-		// index, so a camera that was unplugged or busy for a moment is found again
-		if(this->att_camera_id<Max_Camera_indexs)
+		// Try the next allowed camera next time; after the last one start over, so a
+		// camera that was unplugged or busy for a moment is found again
+		++camera_it;
+		if (camera_it == allowed_camera_indices.end())
 		{
-			this->att_camera_id++;
+			camera_it = allowed_camera_indices.begin();
 		}
-		else
-		{
-			this->att_camera_id = att_configured_camera_id;
-		}
+		this->att_camera_id = *camera_it;
 		att_camera_statuse = CAMERA_CLOSE;
 		local_Fun_Statuse = FUN_ERROR;
 	}
@@ -387,6 +417,153 @@ fun_status_t CAMERA_MANAGER::Get_ImageBase64Encoding(std::string &encoding_image
 	return local_Fun_Statuse;
 }
 
+std::string CAMERA_MANAGER::DevicePathToString(const std::wstring &wide_path)
+{
+#ifdef _WIN32
+	if (wide_path.empty())
+	{
+		return std::string();
+	}
+	const int utf8_length = WideCharToMultiByte(CP_UTF8, 0, wide_path.c_str(),
+												static_cast<int>(wide_path.size()),
+												nullptr, 0, nullptr, nullptr);
+	if (utf8_length <= 0)
+	{
+		return std::string();
+	}
+	std::string utf8_path(static_cast<size_t>(utf8_length), '\0');
+	WideCharToMultiByte(CP_UTF8, 0, wide_path.c_str(), static_cast<int>(wide_path.size()),
+						&utf8_path[0], utf8_length, nullptr, nullptr);
+	return utf8_path;
+#else
+	return std::string(wide_path.begin(), wide_path.end());
+#endif
+}
+
+/**
+ * @brief Lists the OpenCV device indices accepted by the current camera policy.
+ *
+ * On Windows the DirectShow video input category is enumerated, because OpenCV's
+ * CAP_DSHOW backend opens cameras by their raw position in that same enumeration
+ * (`videoInput::getDevice` counts every moniker). Each moniker's DevicePath is
+ * checked against the current policy snapshot.
+ */
+std::vector<uint8_t> CAMERA_MANAGER::Find_AllowedCameraIndices(uint32_t *total_device_count)
+{
+	std::vector<uint8_t> allowed_camera_indices;
+	if (total_device_count != nullptr)
+	{
+		*total_device_count = 0;
+	}
+	uint32_t device_count = 0;
+	const CAMERA_POLICY_SNAPSHOT policy = CAMERA_POLICY::Instance().Snapshot();
+#ifdef _WIN32
+	// VideoInput commonly initializes COM itself; own the initialization here so the
+	// enumeration also works on threads where OpenCV has not run yet.
+	const HRESULT com_result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+	const bool com_initialized = SUCCEEDED(com_result);
+
+	ICreateDevEnum *device_enumerator = nullptr;
+	HRESULT hr = CoCreateInstance(CLSID_SystemDeviceEnum, nullptr, CLSCTX_INPROC_SERVER,
+								  IID_PPV_ARGS(&device_enumerator));
+	if (SUCCEEDED(hr) && device_enumerator != nullptr)
+	{
+		IEnumMoniker *moniker_enumerator = nullptr;
+		// S_FALSE means the category exists but has no devices; there is nothing to walk
+		if (device_enumerator->CreateClassEnumerator(CLSID_VideoInputDeviceCategory, &moniker_enumerator, 0) == S_OK &&
+			moniker_enumerator != nullptr)
+		{
+			IMoniker *moniker = nullptr;
+			uint8_t camera_index = 0;
+			while (moniker_enumerator->Next(1, &moniker, nullptr) == S_OK)
+			{
+				std::string device_path;
+				IPropertyBag *properties = nullptr;
+				if (SUCCEEDED(moniker->BindToStorage(nullptr, nullptr, IID_IPropertyBag,
+													 reinterpret_cast<void **>(&properties))) &&
+					properties != nullptr)
+				{
+					VARIANT value;
+					VariantInit(&value);
+					if (SUCCEEDED(properties->Read(L"DevicePath", &value, nullptr)) &&
+						value.vt == VT_BSTR && value.bstrVal != nullptr)
+					{
+						device_path = DevicePathToString(value.bstrVal);
+					}
+					VariantClear(&value);
+					properties->Release();
+				}
+				moniker->Release();
+
+				if (CAMERA_POLICY::IsDevicePathAllowed(device_path, policy))
+				{
+					allowed_camera_indices.push_back(camera_index);
+				}
+				// OpenCV counts every moniker, whether a property could be read or not
+				++camera_index;
+				++device_count;
+			}
+			moniker_enumerator->Release();
+		}
+		device_enumerator->Release();
+	}
+
+	if (com_initialized)
+	{
+		CoUninitialize();
+	}
+#elif __linux__
+	// Linux: OpenCV's V4L2 index is the /dev/videoN number. With allow_any every node is
+	// a candidate; otherwise udev's USB IDs must match one of the policy entries.
+	for (uint8_t i = 0; i < Max_Camera_indexs; ++i)
+	{
+		if (policy.allow_any)
+		{
+			allowed_camera_indices.push_back(i);
+			++device_count;
+			continue;
+		}
+		const std::string video_device = "/dev/video" + std::to_string(i);
+		const std::string command = "udevadm info --query=property --name=" + video_device;
+		FILE *pipe = popen(command.c_str(), "r");
+		if (!pipe)
+		{
+			break;
+		}
+		std::string info;
+		char buffer[256];
+		while (fgets(buffer, sizeof(buffer), pipe) != nullptr)
+		{
+			info += buffer;
+		}
+		const int status = pclose(pipe);
+		if (status != 0)
+		{
+			continue;
+		}
+		++device_count;
+		for (const ALLOWED_CAMERA &camera : policy.allowed)
+		{
+			char vendor[32] = {0};
+			char product[32] = {0};
+			std::snprintf(vendor, sizeof(vendor), "ID_VENDOR_ID=%04x", camera.vendor_id);
+			std::snprintf(product, sizeof(product), "ID_MODEL_ID=%04x", camera.product_id);
+			if (info.find(vendor) != std::string::npos &&
+				info.find(product) != std::string::npos)
+			{
+				allowed_camera_indices.push_back(i);
+				break;
+			}
+		}
+	}
+#endif
+	if (total_device_count != nullptr)
+	{
+		*total_device_count = device_count;
+	}
+	return allowed_camera_indices;
+}
+
 int32_t CAMERA_MANAGER::FindCameraIndexByModelName(const std::string &targetModel)
 {
 #ifdef _WIN32
@@ -445,8 +622,7 @@ int32_t CAMERA_MANAGER::FindCameraIndexByModelName(const std::string &targetMode
 		hr = devices[i]->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &name, &nameLength);
 		if (SUCCEEDED(hr))
 		{
-			std::wstring ws(name);
-			std::string deviceName(ws.begin(), ws.end());
+			const std::string deviceName = DevicePathToString(name);
 			if (deviceName.find(targetModel) != std::string::npos)
 			{
 				cameraIndex = i;

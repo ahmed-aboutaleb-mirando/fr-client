@@ -72,6 +72,7 @@ private:
     bool att_fault_thread_stop = false;
     uint32_t att_active_faults = 0;            ///< Bit (1 << reason) per active fault
     bool att_fault_countdown_running = false;
+    bool att_camera_not_allowed = false;       ///< The active camera fault is "not allowed", not "unplugged"
     std::chrono::steady_clock::time_point att_fault_deadline;
     std::string att_fault_popup_header;        ///< Popup text without the seconds line
     WarningPopup att_fault_popup{"تحذير أمني", ""};
@@ -102,6 +103,9 @@ private:
 protected:
     /// Start (or join) the local-fault countdown for a fault this client found itself. Thread-safe.
     void StartFaultCountdown(reasons_t reason);
+    /// Selects the camera popup wording for REASON_CAMERA_NOT_ATTACH. Call before
+    /// StartFaultCountdown(REASON_CAMERA_NOT_ATTACH). Thread-safe.
+    void SetCameraNotAllowed(bool not_allowed);
     /// The fault for this reason is gone; cancels the countdown when none remain. Thread-safe.
     void ClearFault(reasons_t reason);
     /// Forget the no-face / wrong-user / spoof streaks and close their popups (e.g. on a

@@ -12,6 +12,7 @@
  */
 
 #include "Normal_Client.hpp"
+#include "CameraPolicy.hpp"
 #include "Logger.hpp"
 #ifdef _WIN32
 #include <lmcons.h> // UNLEN
@@ -190,22 +191,59 @@ void NORMAL_CLIENT::Check_CameraRemoved()
         Init_Media_Foundation();
         return;
     }
-    // Only the count is needed: release every device and free the array
-    // returned by MFEnumDeviceSources, otherwise each poll leaks them.
+    // Count only cameras accepted by the current policy. When the policy allows any
+    // camera (including the fail-open default for a missing/invalid policy file),
+    // every attached device counts, which is the old behavior.
+    // Release every device and free the array returned by MFEnumDeviceSources,
+    // otherwise each poll leaks them.
+    const CAMERA_POLICY_SNAPSHOT camera_policy = CAMERA_POLICY::Instance().Snapshot();
+    UINT32 allowed_device_count = 0;
     for (UINT32 i = 0; i < att_MFinfo.deviceCount; ++i)
     {
+        bool allowed = camera_policy.allow_any;
+        WCHAR *symbolic_link = nullptr;
+        UINT32 symbolic_link_length = 0;
+        if (SUCCEEDED(att_MFinfo.devices[i]->GetAllocatedString(
+                MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+                &symbolic_link, &symbolic_link_length)) &&
+            symbolic_link != nullptr)
+        {
+            if (!allowed)
+            {
+                // Device interface paths are ASCII
+                const std::string device_path = DevicePathToString(symbolic_link);
+                allowed = CAMERA_POLICY::IsDevicePathAllowed(device_path, camera_policy);
+            }
+            CoTaskMemFree(symbolic_link);
+        }
+        if (allowed)
+        {
+            ++allowed_device_count;
+        }
         att_MFinfo.devices[i]->Release();
     }
     CoTaskMemFree(att_MFinfo.devices);
     att_MFinfo.devices = nullptr;
 
-    if (att_MFinfo.deviceCount == 0)
+    // Distinguish "no camera at all" from "cameras attached, but none accepted".
+    const bool rejected_by_policy = (allowed_device_count == 0 && att_MFinfo.deviceCount > 0);
+    att_flag_CAMERA_NOT_ALLOWED.store(rejected_by_policy ? SET : UNSET, std::memory_order_relaxed);
+
+    if (allowed_device_count == 0)
     {
-        // Set the camera not available flag once FAULT_CONFIRM_CHECKS polls in a row found no camera
+        // Set the camera not available flag once FAULT_CONFIRM_CHECKS polls in a row found no allowed camera
         if (BadCheckConfirmed(att_camera_bad_checks, FAULT_CONFIRM_CHECKS))
         {
             DEBUG_LOG("******************Check Camera Removed*********************");
-            DEBUG_LOG("Camera is not available");
+            if (rejected_by_policy)
+            {
+                DEBUG_LOG("Camera is not allowed (" + std::to_string(att_MFinfo.deviceCount) +
+                          " camera device(s) found, none accepted by the policy)");
+            }
+            else
+            {
+                DEBUG_LOG("Camera is not available");
+            }
             DEBUG_LOG("**************************************************");
             att_flag_CAMERA_NOT_AVALBLE.store(SET, std::memory_order_relaxed);
         }
@@ -217,6 +255,15 @@ void NORMAL_CLIENT::Check_CameraRemoved()
         att_flag_CAMERA_NOT_AVALBLE.store(UNSET, std::memory_order_relaxed);
         ClearFault(REASON_CAMERA_NOT_ATTACH);
     }
+}
+
+/**
+ * @brief Whether the camera problem is "attached but rejected by the policy".
+ */
+bool NORMAL_CLIENT::IsCameraRejectedByPolicy()
+{
+    return att_flag_CAMERA_NOT_ALLOWED.load(std::memory_order_relaxed) == SET ||
+           Was_CameraRejectedByPolicy();
 }
 
 /**
@@ -445,6 +492,7 @@ NORMAL_CLIENT::NORMAL_CLIENT(
     att_flag_INTERNET_AVAILABLE.store(UNSET, std::memory_order_relaxed);
     att_flag_ETHERNET_CABLE_REMOVED.store(UNSET, std::memory_order_relaxed);
     att_flag_CAMERA_NOT_AVALBLE.store(UNSET, std::memory_order_relaxed);
+    att_flag_CAMERA_NOT_ALLOWED.store(UNSET, std::memory_order_relaxed);
     att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);
     att_flag_SESSION_INACTIVE.store(UNSET, std::memory_order_relaxed);
     // Set the message strategy and handler
@@ -499,6 +547,7 @@ NORMAL_CLIENT::NORMAL_CLIENT(
     att_flag_INTERNET_AVAILABLE.store(UNSET, std::memory_order_relaxed);
     att_flag_ETHERNET_CABLE_REMOVED.store(UNSET, std::memory_order_relaxed);
     att_flag_CAMERA_NOT_AVALBLE.store(UNSET, std::memory_order_relaxed);
+    att_flag_CAMERA_NOT_ALLOWED.store(UNSET, std::memory_order_relaxed);
     att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);
     att_flag_SESSION_INACTIVE.store(UNSET, std::memory_order_relaxed);
     set_sendMessageStrategy(&att_sendstrategy);

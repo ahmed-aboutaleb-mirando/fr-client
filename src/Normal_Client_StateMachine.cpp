@@ -33,7 +33,15 @@ void NORMAL_CLIENT::State_INIT(NormalClinetStates &nextState)
     {
         // Camera available - attempt to start it and transition to connecting state
         DEBUG_LOG("Transition to CAMERA_CONNECTING: Starting the camera.");
-        Start_Camera();
+        const fun_status_t start_status = Start_Camera();
+        // Cameras are attached but the policy accepts none: show the "camera not
+        // allowed" warning countdown immediately, which ends in a forced sign out.
+        if (start_status != FUN_OK && IsCameraRejectedByPolicy())
+        {
+            DEBUG_LOG("Camera is attached but not allowed by the policy.");
+            SetCameraNotAllowed(true);
+            StartFaultCountdown(REASON_CAMERA_NOT_ATTACH);
+        }
         nextState = NormalClinetStates::CAMERA_CONNECTING;
     }
     else
@@ -72,7 +80,17 @@ void NORMAL_CLIENT::State_CAMERA_CONNECTING(NormalClinetStates &nextState)
     {
         // Camera connection failed - start the countdown and return to init state
         DEBUG_LOG("Transition to INIT: Camera status is CLOSE.");
-        StartFaultCountdown(REASON_CANNOT_START_CAMERA);
+        if (IsCameraRejectedByPolicy())
+        {
+            // Attached cameras exist but none is accepted: warning countdown then sign out
+            SetCameraNotAllowed(true);
+            StartFaultCountdown(REASON_CAMERA_NOT_ATTACH);
+        }
+        else
+        {
+            SetCameraNotAllowed(false);
+            StartFaultCountdown(REASON_CANNOT_START_CAMERA);
+        }
         nextState = NormalClinetStates::INIT;
     }
     else if (Get_CameraStatuse() == CAMERA_OPEN)
@@ -99,6 +117,7 @@ void NORMAL_CLIENT::State_NO_CAMERA(NormalClinetStates &nextState)
     {
         // Camera still unavailable - stay in NO_CAMERA state and notify error
         DEBUG_LOG("Remaining in NO_CAMERA: CAMERA_NOT_AVAILABLE is still SET.");
+        SetCameraNotAllowed(IsCameraRejectedByPolicy());
         StartFaultCountdown(REASON_CAMERA_NOT_ATTACH);
         nextState = NormalClinetStates::NO_CAMERA;
     }
@@ -215,6 +234,8 @@ void NORMAL_CLIENT::State_FRAME_CAPTURING_ENCODING(NormalClinetStates &nextState
         DEBUG_LOG("Transition to NO_CAMERA: Camera status is CLOSE.");
         Stop_Camera();
         Disconnect_Server(__CONNECTION_ERROR_CODE, __ActionReason2String_message(ACTION_ERROR, REASON_CAMERA_NOT_ATTACH));
+        SetCameraNotAllowed(IsCameraRejectedByPolicy());
+        StartFaultCountdown(REASON_CAMERA_NOT_ATTACH);
         nextState = NormalClinetStates::NO_CAMERA;
     }
     else if (Get_ConnectionStatuse() == CONNECTION_FAIL || Get_ConnectionStatuse() == CONNECTION_CLOSE)
@@ -234,7 +255,16 @@ void NORMAL_CLIENT::State_FRAME_CAPTURING_ENCODING(NormalClinetStates &nextState
             // INIT, which also sends an unplugged camera to NO_CAMERA. Reopening in place
             // every cycle walked Start_Camera through every camera index.
             DEBUG_LOG("Capture failed: reopening the camera.");
-            StartFaultCountdown(REASON_CANNOT_START_CAMERA);
+            if (IsCameraRejectedByPolicy())
+            {
+                SetCameraNotAllowed(true);
+                StartFaultCountdown(REASON_CAMERA_NOT_ATTACH);
+            }
+            else
+            {
+                SetCameraNotAllowed(false);
+                StartFaultCountdown(REASON_CANNOT_START_CAMERA);
+            }
             Stop_Camera();
             nextState = NormalClinetStates::INIT;
         }

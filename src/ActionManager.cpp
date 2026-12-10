@@ -761,6 +761,10 @@ const LocalFault kLocalFaults[] = {
 
 uint32_t FaultBit(reasons_t reason) { return 1u << (uint32_t)reason; }
 
+/// Popup wording shown for REASON_CAMERA_NOT_ATTACH when the attached cameras are
+/// rejected by the camera policy, instead of the usual "camera not connected".
+constexpr char kCameraNotAllowedMessage[] = "الكاميرا المستخدمة غير مسموح بها.";
+
 bool AnyFaultSignsOut(uint32_t active)
 {
     for (const LocalFault &f : kLocalFaults)
@@ -770,8 +774,7 @@ bool AnyFaultSignsOut(uint32_t active)
 }
 
 /// "N seconds" in Arabic: 1 and 2 have their own forms, 3-10 take the plural
-std::string ArabicSeconds(long long n)
-{
+std::string ArabicSeconds(long long n){
     if (n == 1)
         return "ثانية واحدة";
     if (n == 2)
@@ -834,6 +837,15 @@ void ActionManager::StartFaultCountdown(reasons_t reason)
     att_active_faults |= FaultBit(reason);
     if (!att_fault_thread.joinable())
         att_fault_thread = std::thread(&ActionManager::FaultCountdownLoop, this);
+    att_fault_cv.notify_all();
+}
+
+void ActionManager::SetCameraNotAllowed(bool not_allowed)
+{
+    std::lock_guard<std::mutex> lock(att_fault_mutex);
+    if (att_camera_not_allowed == not_allowed)
+        return;
+    att_camera_not_allowed = not_allowed;
     att_fault_cv.notify_all();
 }
 
@@ -923,7 +935,12 @@ void ActionManager::FaultCountdownLoop()
         std::string header;
         for (const LocalFault &f : kLocalFaults)
             if (att_active_faults & FaultBit(f.reason))
-                header += std::string(f.message) + "\n";
+            {
+                const char *message = f.message;
+                if (f.reason == REASON_CAMERA_NOT_ATTACH && att_camera_not_allowed)
+                    message = kCameraNotAllowedMessage;
+                header += std::string(message) + "\n";
+            }
         header += signs_out ? "\nسيتم تسجيل خروجك خلال " : "\nسيتم قفل الشاشة خلال ";
         const std::string text = header + ArabicSeconds(seconds_left) + ".";
 

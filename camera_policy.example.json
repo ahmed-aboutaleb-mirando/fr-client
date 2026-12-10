@@ -1,0 +1,19 @@
+{
+  // false: only the cameras listed below; true: every camera is allowed
+  "allow_any_camera": false,
+
+  "allowed_cameras": [
+    {
+      "name": "Webcam UC300",
+
+      // Copy this from Device Manager:
+      // Camera > Properties > Details > Property: Hardware Ids
+      "hardware_id": "USB\\VID_2E03&PID_2205&MI_00"
+
+      // You can also use vendor_id/product_id instead of hardware_id.
+      // String values are hexadecimal; numeric values are decimal.
+      // "vendor_id": "2E03",
+      // "product_id": "2205"
+    }
+  ]
+}

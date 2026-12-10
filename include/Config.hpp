@@ -14,11 +14,15 @@
 #include "Datatypes.hpp"
 
 // Server Configuration
-#define SERVER_ADDRESS std::string("192.168.1.24:8000") ///< Default server IP address (empty for local testing)
-#define DEFAULT_SERVER_DNS std::string("0.0.0.0")       ///< Default DNS server address
+#define SERVER_ADDRESS std::string("200.100.100.145:8000") ///< Default server IP address (empty for local testing)
+#define DEFAULT_SERVER_DNS std::string("0.0.0.0")          ///< Default DNS server address
 
 // Camera Configuration
-#define CAMERA_INDEX (uint8_t)0 ///< Default camera index (0 = primary camera)
+#define CAMERA_INDEX (uint8_t)0 ///< Preferred camera index; only used when it points to an allowed camera
+
+// Camera allow-list: loaded at runtime from camera_policy.json (see CameraPolicy.hpp),
+// so it can be changed without rebuilding. A missing/invalid file allows any camera.
+// Example: camera_policy.example.json in the project root.
 
 // Detection Thresholds
 #define WRONG_USER_THRESHOLD (uint16_t)15   ///< Number of wrong user detections before action

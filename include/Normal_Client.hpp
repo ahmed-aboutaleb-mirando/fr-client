@@ -110,6 +110,7 @@ private:
     std::atomic<flag_status_t> att_flag_INTERNET_AVAILABLE;     ///< Internet connectivity status flag
     std::atomic<flag_status_t> att_flag_ETHERNET_CABLE_REMOVED; ///< Ethernet cable connection status flag
     std::atomic<flag_status_t> att_flag_CAMERA_NOT_AVALBLE;     ///< Camera availability status flag
+    std::atomic<flag_status_t> att_flag_CAMERA_NOT_ALLOWED;     ///< Cameras attached, but none accepted by the policy
     std::atomic<flag_status_t> att_flag_CLINET_PAUSE;           ///< Client pause/resume status flag
     std::atomic<flag_status_t> att_flag_SESSION_INACTIVE;       ///< SET while this process's session is locked or not active
 
@@ -182,6 +183,12 @@ private:
      * @details Checks if camera device is still connected and functional
      */
     void Check_CameraRemoved();
+
+    /**
+     * @brief Whether the camera problem is "attached but rejected by the policy"
+     *        rather than "no camera attached".
+     */
+    bool IsCameraRejectedByPolicy();
 
     /**
      * @brief Monitors ethernet cable connection

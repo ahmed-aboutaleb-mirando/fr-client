@@ -100,9 +100,43 @@ cmake --build --preset conan-debug
 The project uses configuration constants defined in `include/Config.hpp` for:
 
 - **Camera settings**: FPS, brightness, contrast, saturation, resolution
+- **Camera allow-list**: a runtime JSON policy (`camera_policy.json`) that can be changed without rebuilding. It is read from `%ProgramData%\Mirando\camera_policy.json`, then from the executable's folder, or from the path in `MIRANDO_CAMERA_POLICY`. Set `"allow_any_camera": true` to disable filtering. If the file is missing or invalid, any camera is allowed. See `camera_policy.example.json`.
 - **Server connection parameters**: WebSocket URL and DNS settings
 - **Detection thresholds**: Face recognition, spoof detection, and error handling
 - **System behavior parameters**: Action triggers and timeout values
+
+### Camera policy file
+
+Copy `camera_policy.example.json` to one of these locations and name it
+`camera_policy.json`:
+
+1. `C:\ProgramData\Mirando\camera_policy.json` (recommended for managed PCs)
+2. the folder containing `Client_L3.exe`
+3. any path set in the `MIRANDO_CAMERA_POLICY` environment variable (takes priority)
+
+The file is re-read at most every 2 seconds, so edits apply without restarting the client.
+A camera entry can use the Device Manager hardware ID or the USB vendor/product IDs:
+
+```json
+{
+  // true: every camera is allowed; false: only the listed cameras
+  "allow_any_camera": false,
+  "allowed_cameras": [
+    { "name": "Webcam UC300", "hardware_id": "USB\\VID_2E03&PID_2205&MI_00" },
+    { "name": "Spare camera", "vendor_id": "1234", "product_id": "5678" }
+  ]
+}
+```
+
+`vendor_id` and `product_id` strings are hexadecimal (`"2E03"`); integers are decimal.
+JSON comments and a UTF-8 BOM are accepted.
+
+If the file is missing, unreadable, or has no usable entries, the client allows any
+camera (fail-open). When at least one camera is attached but none is accepted by a
+valid policy, the client shows a 5-second warning popup (Arabic: “the camera in use is
+not allowed” with a sign-out countdown) and then forces a sign-out in Release builds.
+Write policy files atomically and protect them with an admin-only ACL: anyone who can
+modify or delete the file can bypass the restriction.
 
 ## Documentation
 
