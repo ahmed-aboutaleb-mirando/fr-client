@@ -29,6 +29,12 @@ void NORMAL_CLIENT::State_INIT(NormalClinetStates &nextState)
         DEBUG_LOG("Transition to NO_CAMERA: CAMERA_NOT_AVAILABLE is SET.");
         nextState = NormalClinetStates::NO_CAMERA;
     }
+    else if (!att_camera_scan_clean.load(std::memory_order_relaxed))
+    {
+        // Open no camera until a camera scan found nothing wrong: nothing is captured at
+        // login before the first scan, nor while a foreign camera is being confirmed
+        DEBUG_LOG("Remaining in INIT: waiting for a clean camera scan.");
+    }
     else if (att_flag_CAMERA_NOT_AVALBLE.load(std::memory_order_relaxed) == UNSET)
     {
         // Camera available - attempt to start it and transition to connecting state
@@ -304,6 +310,22 @@ void NORMAL_CLIENT::State_SESSION_INACTIVE(NormalClinetStates &nextState)
         DEBUG_LOG("Transition to INIT: session is active again.");
         ResetDetectionCounters();
         att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);
+        nextState = NormalClinetStates::INIT;
+    }
+}
+/**----------------------------------------------------------------------------------------*/
+void NORMAL_CLIENT::State_CAMERA_UNAUTHORIZED(NormalClinetStates &nextState)
+{
+    // Camera released and server disconnected on entry (UpdateState). The sign-out countdown
+    // runs from Check_CameraRemoved and cannot be cancelled by unplugging the camera.
+    if (att_flag_CAMERA_UNAUTHORIZED.load(std::memory_order_relaxed) == SET)
+    {
+        nextState = NormalClinetStates::CAMERA_UNAUTHORIZED;
+    }
+    else
+    {
+        // Only the allowed camera is present again (reached only if the sign out failed)
+        DEBUG_LOG("Transition to INIT: only the allowed camera is present again.");
         nextState = NormalClinetStates::INIT;
     }
 }

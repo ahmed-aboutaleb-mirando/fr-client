@@ -20,6 +20,17 @@
 // Camera Configuration
 #define CAMERA_INDEX (uint8_t)0 ///< Default camera index (0 = primary camera)
 
+// Camera Allowlist (see CameraAllowlist.hpp)
+// Only this USB camera may be present: Webcam UC300, hardware ID USB\VID_2E03&PID_2205&MI_00.
+// Lowercase hex, as in the device interface path.
+#define CAMERA_ALLOWED_VID L"2e03" ///< USB vendor ID of the allowed camera
+#define CAMERA_ALLOWED_PID L"2205" ///< USB product ID of the allowed camera
+#define CAMERA_ALLOWED_MI L"00"    ///< USB interface number of its video function
+/// true: any other camera (or the allowed one twice) signs the user out, and only the allowed
+/// camera is opened. false: report-only, violations are only logged and the camera is
+/// chosen as before; use it to find false positives on a pilot group before enforcing.
+#define CAMERA_ALLOWLIST_ENFORCE true
+
 // Detection Thresholds
 #define WRONG_USER_THRESHOLD (uint16_t)15   ///< Number of wrong user detections before action
 #define NO_FACE_THRESHOLD (uint16_t)4       ///< Number of no-face detections before action

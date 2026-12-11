@@ -96,7 +96,8 @@ class NORMAL_CLIENT : private CAMERA_MANAGER, private WSClientEndpoint, private 
         FRAME_CAPTURING_ENCODING, ///< Capturing and encoding video frames
         SENDING_DATA,             ///< Transmitting data to server
         SYSTEM_PAUSE,             ///< System is paused/suspended
-        SESSION_INACTIVE          ///< Windows session locked/disconnected: camera released, no frames sent
+        SESSION_INACTIVE,         ///< Windows session locked/disconnected: camera released, no frames sent
+        CAMERA_UNAUTHORIZED       ///< A camera other than the allowed one is present: camera released, no frames sent
     };
 
 private:
@@ -112,11 +113,18 @@ private:
     std::atomic<flag_status_t> att_flag_CAMERA_NOT_AVALBLE;     ///< Camera availability status flag
     std::atomic<flag_status_t> att_flag_CLINET_PAUSE;           ///< Client pause/resume status flag
     std::atomic<flag_status_t> att_flag_SESSION_INACTIVE;       ///< SET while this process's session is locked or not active
+    std::atomic<flag_status_t> att_flag_CAMERA_UNAUTHORIZED;    ///< SET once a camera allowlist violation is confirmed
+    /// true while the last camera scan found nothing wrong (always true in report-only mode).
+    /// INIT opens the camera only then, so nothing is captured at login before the first scan.
+    std::atomic<bool> att_camera_scan_clean{false};
 
     /// The internet, cable and camera checks raise their flag only after this many bad polls
     /// in a row (one poll a second or slower), so a one-off glitch such as a switch port flap
     /// or a USB camera re-enumerating does not start an uncancellable sign out.
     static constexpr uint8_t FAULT_CONFIRM_CHECKS = 3;
+    /// A foreign camera read cleanly is a positive sighting, not a glitch: confirmed sooner.
+    /// Unreadable devices and failed scans use FAULT_CONFIRM_CHECKS, then fail closed.
+    static constexpr uint8_t CAMERA_FOREIGN_CONFIRM_CHECKS = 2;
 
     /// How long the server may take to answer the close sent before a sign out or lock
     static constexpr long SESSION_END_CLOSE_WAIT_MS = 1000;
@@ -129,6 +137,9 @@ private:
     uint8_t att_internet_bad_checks = 0; ///< Polls in a row that reached the internet (Check_InternetReachable only)
     uint8_t att_ethernet_bad_checks = 0; ///< Polls in a row that saw the LAN adapter down (Check_EthernetRemoved only)
     uint8_t att_camera_bad_checks = 0;   ///< Polls in a row that found no camera (Check_CameraRemoved only)
+    uint8_t att_camera_foreign_checks = 0;   ///< Scans in a row that saw a foreign camera (Check_CameraRemoved only)
+    uint8_t att_camera_unclean_checks = 0;   ///< Scans in a row that were not clean, for any reason (Check_CameraRemoved only)
+    std::string att_camera_last_report;      ///< Last allowlist report logged, to log only changes (Check_CameraRemoved only)
 
     // System information structures
     adapter_info_t att_AdapterAddresses; ///< Network adapter information
@@ -178,8 +189,10 @@ private:
     void Check_InternetReachable();
 
     /**
-     * @brief Monitors camera connection status
-     * @details Checks if camera device is still connected and functional
+     * @brief Monitors the cameras: the allowed camera is present, and no other camera is
+     * @details Lists every camera (Media Foundation and DirectShow) against the allowlist in
+     *          CameraAllowlist.hpp. Raises the camera-not-attached flag, and the unauthorized
+     *          camera flag and its sign-out countdown.
      */
     void Check_CameraRemoved();
 
@@ -289,6 +302,12 @@ private:
      * @param nextState Reference to store the next state to transition to
      */
     void State_SESSION_INACTIVE(NormalClinetStates &nextState);
+
+    /**
+     * @brief Handles CAMERA_UNAUTHORIZED state operations
+     * @param nextState Reference to store the next state to transition to
+     */
+    void State_CAMERA_UNAUTHORIZED(NormalClinetStates &nextState);
 
 public:
     /**

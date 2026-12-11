@@ -108,6 +108,7 @@ typedef enum reasons : uint8_t
     REASON_CLIENT_NOT_AVAILABLE = 11,        ///< Client service unavailable
     REASON_CANNOT_CONNECT_TO_SERVER = 12,    ///< Server connection failure
     REASON_CANNOT_START_CAMERA = 13,         ///< Camera initialization failure
+    REASON_UNAUTHORIZED_CAMERA = 14,         ///< A camera other than the allowed one is present
 } reasons_t;
 
 /**

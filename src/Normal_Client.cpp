@@ -12,6 +12,7 @@
  */
 
 #include "Normal_Client.hpp"
+#include "CameraAllowlist.hpp"
 #include "Logger.hpp"
 #ifdef _WIN32
 #include <lmcons.h> // UNLEN
@@ -171,51 +172,115 @@ void NORMAL_CLIENT::Check_InternetReachable()
 }
 
 /**
- * @brief Checks if the camera is removed.
+ * @brief Checks the cameras against the allowlist (CameraAllowlist.hpp).
+ *
+ * Camera not attached: the allowed camera is missing (report-only mode: no camera at all,
+ * as before), confirmed over FAULT_CONFIRM_CHECKS scans; the state machine starts its
+ * countdown.
+ *
+ * Unauthorized camera: any other camera, including virtual cameras, or the allowed camera
+ * twice. A foreign camera read cleanly is confirmed after CAMERA_FOREIGN_CONFIRM_CHECKS
+ * scans; a scan that failed or could not read a device is never trusted and, after
+ * FAULT_CONFIRM_CHECKS such scans, counts as a violation too (fail closed). The sign-out
+ * countdown is raised here, so a pause from the server cannot hold it back.
  */
 void NORMAL_CLIENT::Check_CameraRemoved()
 {
-    // Enumerate the video capture devices
-    HRESULT hr = MFEnumDeviceSources(att_MFinfo.attributes, &att_MFinfo.devices, &att_MFinfo.deviceCount);
-    if (FAILED(hr))
-    {
-        // Handle failure to enumerate devices
-        std::cerr << "Failed to enumerate video capture devices!" << std::endl;
-        if (att_MFinfo.attributes != nullptr)
-        {
-            att_MFinfo.attributes->Release();
-            att_MFinfo.attributes = nullptr;
-        }
-        MFShutdown();
-        Init_Media_Foundation();
-        return;
-    }
-    // Only the count is needed: release every device and free the array
-    // returned by MFEnumDeviceSources, otherwise each poll leaks them.
-    for (UINT32 i = 0; i < att_MFinfo.deviceCount; ++i)
-    {
-        att_MFinfo.devices[i]->Release();
-    }
-    CoTaskMemFree(att_MFinfo.devices);
-    att_MFinfo.devices = nullptr;
+    namespace allowlist = camera_allowlist;
+    const allowlist::Rule rule = allowlist::ConfiguredRule();
+    const allowlist::ScanResult scan = allowlist::Scan();
+    const allowlist::Evaluation evaluation = allowlist::Evaluate(scan.entries, rule);
 
-    if (att_MFinfo.deviceCount == 0)
+    // ---- Camera not attached ----
+    // A failed listing changes nothing here; it is an unclean scan below.
+    const bool listing_ok = CAMERA_ALLOWLIST_ENFORCE ? scan.Ok() : scan.mf_ok;
+    if (listing_ok)
     {
-        // Set the camera not available flag once FAULT_CONFIRM_CHECKS polls in a row found no camera
-        if (BadCheckConfirmed(att_camera_bad_checks, FAULT_CONFIRM_CHECKS))
+        const bool missing = CAMERA_ALLOWLIST_ENFORCE ? evaluation.allowed_devices == 0 : scan.mf_count == 0;
+        if (missing)
         {
-            DEBUG_LOG("******************Check Camera Removed*********************");
-            DEBUG_LOG("Camera is not available");
-            DEBUG_LOG("**************************************************");
-            att_flag_CAMERA_NOT_AVALBLE.store(SET, std::memory_order_relaxed);
+            // Set the camera not available flag once FAULT_CONFIRM_CHECKS polls in a row found no camera
+            if (BadCheckConfirmed(att_camera_bad_checks, FAULT_CONFIRM_CHECKS))
+            {
+                DEBUG_LOG("******************Check Camera Removed*********************");
+                DEBUG_LOG("Camera is not available");
+                DEBUG_LOG("**************************************************");
+                att_flag_CAMERA_NOT_AVALBLE.store(SET, std::memory_order_relaxed);
+            }
         }
+        else
+        {
+            // Unset the camera not available flag
+            att_camera_bad_checks = 0;
+            att_flag_CAMERA_NOT_AVALBLE.store(UNSET, std::memory_order_relaxed);
+            ClearFault(REASON_CAMERA_NOT_ATTACH);
+        }
+    }
+
+    // ---- Camera allowlist ----
+    const bool foreign = evaluation.Violation();
+    const bool clean = scan.Ok() && !foreign && evaluation.unreadable == 0;
+    bool confirmed = false;
+    if (clean)
+    {
+        att_camera_foreign_checks = 0;
+        att_camera_unclean_checks = 0;
     }
     else
     {
-        // Unset the camera not available flag
-        att_camera_bad_checks = 0;
-        att_flag_CAMERA_NOT_AVALBLE.store(UNSET, std::memory_order_relaxed);
-        ClearFault(REASON_CAMERA_NOT_ATTACH);
+        const bool unclean_confirmed = BadCheckConfirmed(att_camera_unclean_checks, FAULT_CONFIRM_CHECKS);
+        bool foreign_confirmed = false;
+        if (foreign)
+            foreign_confirmed = BadCheckConfirmed(att_camera_foreign_checks, CAMERA_FOREIGN_CONFIRM_CHECKS);
+        else
+            att_camera_foreign_checks = 0;
+        confirmed = foreign_confirmed || unclean_confirmed;
+    }
+
+    // Log what was found, only when it changes
+    std::string report;
+    if (!clean)
+    {
+        report = "Camera allowlist violation:";
+        if (!scan.mf_ok)
+            report += " [Media Foundation listing failed]";
+        if (!scan.dshow_ok)
+            report += " [DirectShow listing failed]";
+        if (evaluation.allowed_devices > 1)
+            report += " [allowed camera present " + std::to_string(evaluation.allowed_devices) + " times]";
+        if (evaluation.unreadable > 0)
+            report += " [" + std::to_string(evaluation.unreadable) + " device(s) could not be read]";
+        for (const allowlist::Entry &entry : evaluation.foreign)
+            report += "\n  foreign: " + allowlist::Describe(entry);
+        if (confirmed)
+            report += CAMERA_ALLOWLIST_ENFORCE ? "\n  confirmed: signing out" : "\n  confirmed: report-only, no action";
+    }
+    if (report != att_camera_last_report)
+    {
+        DEBUG_LOG((report.empty() ? std::string("Camera allowlist: only the allowed camera is present") : report));
+        att_camera_last_report = report;
+    }
+
+    // Report-only: never block INIT, never act
+    att_camera_scan_clean.store(clean || !CAMERA_ALLOWLIST_ENFORCE, std::memory_order_relaxed);
+    if (!CAMERA_ALLOWLIST_ENFORCE)
+        return;
+
+    if (confirmed)
+    {
+        // The state machine releases the camera and stops sending (CAMERA_UNAUTHORIZED)
+        att_flag_CAMERA_UNAUTHORIZED.store(SET, std::memory_order_relaxed);
+        // Not while this session is locked or switched away: its user is not at it (another
+        // session may have plugged the camera in). It starts as soon as the session is back.
+        // StartFaultCountdown does nothing while this fault is already counting down.
+        if (att_flag_SESSION_INACTIVE.load(std::memory_order_relaxed) == UNSET)
+            StartFaultCountdown(REASON_UNAUTHORIZED_CAMERA);
+    }
+    else if (clean)
+    {
+        att_flag_CAMERA_UNAUTHORIZED.store(UNSET, std::memory_order_relaxed);
+        // The fault is not cancellable: this never stops a countdown that has started
+        ClearFault(REASON_UNAUTHORIZED_CAMERA);
     }
 }
 
@@ -447,6 +512,7 @@ NORMAL_CLIENT::NORMAL_CLIENT(
     att_flag_CAMERA_NOT_AVALBLE.store(UNSET, std::memory_order_relaxed);
     att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);
     att_flag_SESSION_INACTIVE.store(UNSET, std::memory_order_relaxed);
+    att_flag_CAMERA_UNAUTHORIZED.store(UNSET, std::memory_order_relaxed);
     // Set the message strategy and handler
     set_sendMessageStrategy(&att_sendstrategy);
     set_receiveMessageHandler([this](std::string msg)
@@ -501,6 +567,7 @@ NORMAL_CLIENT::NORMAL_CLIENT(
     att_flag_CAMERA_NOT_AVALBLE.store(UNSET, std::memory_order_relaxed);
     att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);
     att_flag_SESSION_INACTIVE.store(UNSET, std::memory_order_relaxed);
+    att_flag_CAMERA_UNAUTHORIZED.store(UNSET, std::memory_order_relaxed);
     set_sendMessageStrategy(&att_sendstrategy);
     set_receiveMessageHandler([this](std::string msg)
                               { this->TakeDecisionAction(msg); });
@@ -563,6 +630,23 @@ void NORMAL_CLIENT::UpdateState()
         DEBUG_LOG("Session did not end: resuming the state machine");
         att_session_end_hold_until_ms.store(0, std::memory_order_relaxed);
     }
+    // Camera allowlist violation: release the camera and stop sending before any state runs
+    // (INIT would reopen it). Its sign-out countdown is raised by Check_CameraRemoved.
+    // Not while the session is inactive: SESSION_INACTIVE owns that time (the camera is
+    // already released), and leaving it here would bounce between the two states every
+    // cycle. On unlock SESSION_INACTIVE goes to INIT, and this catches the violation then.
+    if (att_flag_CAMERA_UNAUTHORIZED.load(std::memory_order_relaxed) == SET &&
+        att_flag_SESSION_INACTIVE.load(std::memory_order_relaxed) == UNSET &&
+        currentState != NormalClinetStates::CAMERA_UNAUTHORIZED)
+    {
+        DEBUG_LOG("Transition to CAMERA_UNAUTHORIZED: a camera other than the allowed one is present.");
+        Stop_Camera();
+        Disconnect_Server(__CONNECTION_ERROR_CODE, __ActionReason2String_message(ACTION_ERROR, REASON_UNAUTHORIZED_CAMERA));
+        att_sending_data.erase("image");
+        att_encoding_capture_frame.clear();
+        setState(NormalClinetStates::CAMERA_UNAUTHORIZED);
+        return;
+    }
     // State machine implementation using switch-case
     switch (currentState)
     {
@@ -601,6 +685,10 @@ void NORMAL_CLIENT::UpdateState()
     case NormalClinetStates::SESSION_INACTIVE:
         // Session locked/inactive: wait until it becomes active again
         State_SESSION_INACTIVE(nextState);
+        break;
+    case NormalClinetStates::CAMERA_UNAUTHORIZED:
+        // Allowlist violation: wait until only the allowed camera is present
+        State_CAMERA_UNAUTHORIZED(nextState);
         break;
     default:
         break;

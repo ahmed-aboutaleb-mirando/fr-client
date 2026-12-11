@@ -95,6 +95,11 @@ if (WIN32)
         iphlpapi.lib
         wininet.lib
         wtsapi32.lib
+        # Camera allowlist: DirectShow device listing (COM)
+        ole32.lib
+        oleaut32.lib
+        strmiids.lib
+        uuid.lib
     )
 endif()
 
@@ -117,6 +122,7 @@ set(__SRC
     ${SRC_PATH}/Normal_Client.cpp
     ${SRC_PATH}/Normal_Client_StateMachine.cpp
     ${SRC_PATH}/CameraManager.cpp
+    ${SRC_PATH}/CameraAllowlist.cpp
     ${SRC_PATH}/WSClientEndpoint.cpp
     ${SRC_PATH}/ActionManager.cpp
     ${SRC_PATH}/WarningPopup.cpp

@@ -19,6 +19,8 @@
 #endif
 
 #include "CamerManager.hpp"
+#include "CameraAllowlist.hpp"
+#include "Config.hpp"
 #include <opencv2/highgui.hpp>
 #ifdef DEBUG_MODE
 #include <iostream>
@@ -239,8 +241,30 @@ fun_status_t CAMERA_MANAGER::Start_Camera()
 	std::cout << "****************************" << std::endl;
 #endif
 
+	// true: att_camera_id is the allowed camera's index, found by the allowlist
+	bool open_allowed = false;
 #ifdef _WIN32
 	att_backend_video_API = cv::CAP_DSHOW;
+	// Open the allowed camera by its own DirectShow index, never a fixed one: index 0 may be a
+	// virtual camera or another webcam.
+	const camera_allowlist::Rule allowed_rule = camera_allowlist::ConfiguredRule();
+	std::wstring allowed_key;
+	const int allowed_index = camera_allowlist::FindAllowedDirectShowIndex(allowed_rule, allowed_key);
+	if (allowed_index >= 0 && allowed_index <= UINT8_MAX)
+	{
+		open_allowed = true;
+		att_camera_id = static_cast<uint8_t>(allowed_index);
+	}
+	else if (CAMERA_ALLOWLIST_ENFORCE)
+	{
+		// Not there, there twice, or the listing failed: open nothing. The camera check
+		// raises the fault (camera not attached, or unauthorized camera).
+#ifdef DEBUG_MODE
+		std::cout << "Allowed camera not found: not opening any camera" << std::endl;
+#endif
+		Stop_Camera();
+		return FUN_ERROR;
+	}
 #endif
 #ifdef __linux__
 	att_backend_video_API = cv::CAP_V4L2;
@@ -251,6 +275,22 @@ fun_status_t CAMERA_MANAGER::Start_Camera()
 
 #ifdef DEBUG_MODE
 		std::cout <<"Found Camera at Index: "<< static_cast<int>(att_camera_id) << std::endl;
+#endif
+#ifdef _WIN32
+		if (open_allowed)
+		{
+			// A device plugged in between the lookup and the open shifts the indexes: make
+			// sure the index just opened still is the allowed camera
+			std::wstring key_after;
+			if (camera_allowlist::FindAllowedDirectShowIndex(allowed_rule, key_after) != allowed_index || key_after != allowed_key)
+			{
+#ifdef DEBUG_MODE
+				std::cout << "Camera list changed while opening: closing it" << std::endl;
+#endif
+				Stop_Camera();
+				return FUN_ERROR;
+			}
+		}
 #endif
 		// ToDo: Make this In sperted  method
 		//  Set camera properties
@@ -285,14 +325,19 @@ fun_status_t CAMERA_MANAGER::Start_Camera()
 		std::cout <<"Not Found Camera at Index: "<< static_cast<int>(att_camera_id) << std::endl;
 #endif
 		// Try the next index next time; after the last one start over from the configured
-		// index, so a camera that was unplugged or busy for a moment is found again
-		if(this->att_camera_id<Max_Camera_indexs)
+		// index, so a camera that was unplugged or busy for a moment is found again.
+		// Not when the allowlist chose the index: the next index is some other camera, and
+		// the next call looks the allowed camera up again.
+		if (!open_allowed)
 		{
-			this->att_camera_id++;
-		}
-		else
-		{
-			this->att_camera_id = att_configured_camera_id;
+			if(this->att_camera_id<Max_Camera_indexs)
+			{
+				this->att_camera_id++;
+			}
+			else
+			{
+				this->att_camera_id = att_configured_camera_id;
+			}
 		}
 		att_camera_statuse = CAMERA_CLOSE;
 		local_Fun_Statuse = FUN_ERROR;

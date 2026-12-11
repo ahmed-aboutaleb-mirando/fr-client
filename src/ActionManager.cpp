@@ -755,6 +755,10 @@ const LocalFault kLocalFaults[] = {
     {REASON_CONNECT_TO_INTERNET, true, false, "هذا الجهاز متصل بالإنترنت."},
     {REASON_CABLE_REMOVE, true, false, "كابل الشبكة غير موصول."},
     {REASON_CANNOT_CONNECT_TO_SERVER, false, true, "تعذر الاتصال بالخادم."},
+    // Unplugging the other camera during the countdown must not cancel the sign out either.
+    // Listed before "camera not attached": with only a foreign camera both are active, and
+    // the first one is the reason reported to the server.
+    {REASON_UNAUTHORIZED_CAMERA, true, false, "تم توصيل كاميرا غير مصرح بها."},
     {REASON_CAMERA_NOT_ATTACH, true, false, "الكاميرا غير موصولة."},
     {REASON_CANNOT_START_CAMERA, false, true, "تعذر تشغيل الكاميرا."},
 };
