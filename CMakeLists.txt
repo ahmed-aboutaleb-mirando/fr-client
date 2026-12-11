@@ -169,6 +169,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     target_link_libraries(${PROJECT_NAME} PUBLIC ${WIN_LIBRARIES})
 endif()
 
+# Mock server (tools/mock_server): stands in for the real server to test the client.
+# Uses only the header-only WebSocket and JSON libraries the client already has.
+option(BUILD_MOCK_SERVER "Build Mock_Server, a mock of the face recognition server" ON)
+if(BUILD_MOCK_SERVER)
+    add_executable(Mock_Server ${CMAKE_CURRENT_SOURCE_DIR}/tools/mock_server/MockServer.cpp)
+    target_include_directories(Mock_Server PRIVATE ${CMAKE_SOURCE_DIR}/include)
+    target_include_directories(Mock_Server PRIVATE ${__LIBs}/include)
+    if(WIN32)
+        target_link_libraries(Mock_Server PRIVATE ws2_32.lib mswsock.lib)
+    else()
+        find_package(Threads REQUIRED)
+        target_link_libraries(Mock_Server PRIVATE Threads::Threads)
+    endif()
+endif()
+
 # ===========================================================
 # Build Configuration for Debug/Release
 # ===========================================================
