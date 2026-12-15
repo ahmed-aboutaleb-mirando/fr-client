@@ -1,9 +1,151 @@
+# ===========================================================
+# Build / CMake / Conan
+# ===========================================================
+build/
+out/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+install_manifest.txt
+Makefile
+*.ninja
+.ninja_deps
+.ninja_log
+compile_commands.json
+CMakeUserPresets.json
+conanbuild.*
+conanrun.*
+conandeps*
+*.recipe
+
+# ===========================================================
+# Generated documentation (Doxygen)
+# ===========================================================
+docs/
+Doxyfile*
+html/
+latex/
+xml/
+
+# ===========================================================
+# Compiled binaries and object files
+# ===========================================================
+*.exe
+*.dll
+*.lib
+*.obj
+*.o
+*.a
+*.so
+*.dylib
+*.pdb
+*.ilk
+*.exp
+*.res
+*.pch
+*.idb
+*.class
+*.pyc
+*.pyo
+*.pyd
+__pycache__/
+
+# ===========================================================
+# Installer / MSI build outputs
+# ===========================================================
+*.msi
+*.mst
+*.msp
+*.wixobj
+*.wixpdb
+*.cab
+msi-builder/bin/
+msi-builder/*/Binary/
+
+# ===========================================================
+# Visual Studio / IDEs
+# ===========================================================
+.vs/
+.vs*/
+.vscode/
+.idea/
+*.sln
+*.vcxproj
+*.vcxproj.*
+*.suo
+*.user
+*.sdf
+*.opensdf
+*.ipch
+*.tlog
+*.lastbuildstate
+*.log
+*.tmp
+*.temp
+*.swp
+*~
+*.code-workspace
+
+# ===========================================================
+# Dependencies / caches / virtual environments
+# ===========================================================
 Models*/
 __*/
-*.zip
-*.backup
-build/
-.vs*/
-test/
 *_env/
-Doxyfile*
+venv/
+.venv/
+env/
+.env
+.env.*
+!.env.example
+.venv*/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# ===========================================================
+# Secrets and certificates (never commit)
+# ===========================================================
+secrets/
+*.pem
+*.key
+*.pfx
+*.p12
+*.jks
+*.keystore
+.aws/
+.azure/
+
+# ===========================================================
+# Logs, dumps and temporary files
+# ===========================================================
+logs/
+*.dmp
+*.mdmp
+*.stackdump
+*.backup
+*.bak
+*.orig
+*.rej
+*.zip
+*.7z
+*.rar
+*.tar
+*.gz
+*.tgz
+
+# ===========================================================
+# OS generated files
+# ===========================================================
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+System Volume Information/

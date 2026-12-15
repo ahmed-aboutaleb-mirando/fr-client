@@ -14,8 +14,8 @@
 #include "Datatypes.hpp"
 
 // Server Configuration
-#define SERVER_ADDRESS std::string("192.168.1.24:8000") ///< Default server IP address (empty for local testing)
-#define DEFAULT_SERVER_DNS std::string("0.0.0.0")       ///< Default DNS server address
+#define SERVER_ADDRESS std::string("200.100.100.145:8000") ///< Default server IP address (empty for local testing)
+#define DEFAULT_SERVER_DNS std::string("0.0.0.0")          ///< Default DNS server address
 
 // Camera Configuration
 #define CAMERA_INDEX (uint8_t)0 ///< Default camera index (0 = primary camera)
@@ -31,8 +31,14 @@
 /// chosen as before; use it to find false positives on a pilot group before enforcing.
 #define CAMERA_ALLOWLIST_ENFORCE true
 
+// Network cable check (Check_EthernetRemoved)
+/// false: the LAN cable check is off; it never reports REASON_CABLE_REMOVE. It matched an
+/// adapter by DNS "0.0.0.0", which a disconnected adapter with an IPv6 DNS entry also gives,
+/// so PCs with no Ethernet in use were signed out for "cable removed".
+#define ETHERNET_CHECK_ENABLE true
+
 // Detection Thresholds
-#define WRONG_USER_THRESHOLD (uint16_t)15   ///< Number of wrong user detections before action
+#define WRONG_USER_THRESHOLD (uint16_t)30   ///< Number of wrong user detections before action
 #define NO_FACE_THRESHOLD (uint16_t)4       ///< Number of no-face detections before action
 #define SPOOF_IMAGE_THRESHOLD (uint16_t)30  ///< Number of spoof detections before action
 #define CABLE_REMOVED_THRESHOLD (uint16_t)5 ///< Number of cable removal detections before action

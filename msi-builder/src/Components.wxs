@@ -1,0 +1,58 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <?include Variables.wxi ?>
+
+  <!-- ══ Directory tree: %LOCALAPPDATA%\Programs\Mirando\FaceRecognitionObjectDetection ══ -->
+  <Fragment>
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserProgramsDir" Name="Programs">
+        <Directory Id="ManufacturerDir" Name="$(var.Manufacturer)">
+          <Directory Id="INSTALLFOLDER" Name="$(var.ProductName)" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+  </Fragment>
+
+  <!-- ══ Application files ═══════════════════════════════════════════════
+       Per-user rules (ICE38/ICE64): an HKCU value is the KeyPath and every
+       profile directory is removed on uninstall. The VC++ runtime is app-local
+       (a per-user package cannot install the system-wide redistributable). -->
+  <Fragment>
+    <ComponentGroup Id="CG_AppFiles" Directory="INSTALLFOLDER">
+      <Component Id="CMP_AppFiles" Guid="E1F37DD0-7824-4FEB-87D2-738D2598A3F7">
+        <RegistryKey Root="HKCU" Key="Software\$(var.Manufacturer)\$(var.ProductName)">
+          <RegistryValue Name="InstallPath" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+          <RegistryValue Name="Version" Type="string" Value="$(var.ProductVersion)" />
+        </RegistryKey>
+
+        <File Id="FILE_ClientApp" Source="$(var.BinDir)$(var.ClientAppExe)" />
+        <File Id="FILE_Guard" Source="$(var.BinDir)$(var.GuardExe)" />
+        <File Id="FILE_msvcp140" Source="$(var.BinDir)msvcp140.dll" />
+        <File Id="FILE_vcruntime140" Source="$(var.BinDir)vcruntime140.dll" />
+        <File Id="FILE_vcruntime140_1" Source="$(var.BinDir)vcruntime140_1.dll" />
+        <File Id="FILE_concrt140" Source="$(var.BinDir)concrt140.dll" />
+
+        <RemoveFolder Id="RF_InstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="RF_ManufacturerDir" Directory="ManufacturerDir" On="uninstall" />
+        <RemoveFolder Id="RF_UserProgramsDir" Directory="UserProgramsDir" On="uninstall" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+
+  <!-- ══ Start at logon: HKCU Run starts the guard, which starts the client ══ -->
+  <Fragment>
+    <ComponentGroup Id="CG_Autostart" Directory="INSTALLFOLDER">
+      <Component Id="CMP_RunKey">
+        <RegistryValue Root="HKCU"
+                       Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                       Name="$(var.RunValueName)"
+                       Type="string"
+                       Value="&quot;[INSTALLFOLDER]$(var.GuardExe)&quot;"
+                       KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+
+</Wix>
+

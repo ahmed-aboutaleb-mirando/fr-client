@@ -12,6 +12,7 @@
 
 #include "Config.hpp"
 #include "Normal_Client.hpp"
+#include "ClientResilience.hpp"
 
 /**
  * @brief Main entry point of the application
@@ -28,8 +29,12 @@
  * @see NORMAL_CLIENT
  * @see Config.hpp
  */
-int main(void)
+int main(int argc, char **argv)
 {
+    // Single instance, tray icon, restart watch with ClientL3Guard.exe
+    if (!client_resilience::Start(argc, argv))
+        return 0;
+
     std::string webSocket_IP = "ws://" + std::string(SERVER_ADDRESS) + "/ws";
     NORMAL_CLIENT Normal_Client(CAMERA_INDEX,
                                 CAMERA_FPS,

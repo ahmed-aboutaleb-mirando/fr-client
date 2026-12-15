@@ -1,0 +1,41 @@
+#include <windows.h>
+#include "resource.h"
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDD_PASSWORD DIALOGEX 0, 0, 240, 92
+STYLE DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_TOPMOST
+CAPTION "FaceRecognitionObjectDetection - Uninstall"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT           "Enter the uninstall password to remove FaceRecognitionObjectDetection:", IDC_PROMPT, 10, 10, 220, 20
+    EDITTEXT        IDC_PASSWORD, 10, 36, 220, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "OK", IDOK, 126, 66, 50, 16
+    PUSHBUTTON      "Cancel", IDCANCEL, 180, 66, 50, 16
+END
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,0,9,0
+ PRODUCTVERSION 1,0,9,0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Mirando"
+            VALUE "FileDescription", "FaceRecognitionObjectDetection"
+            VALUE "FileVersion", "1.0.9.0"
+            VALUE "InternalName", "ClientL3Guard"
+            VALUE "OriginalFilename", "ClientL3Guard.exe"
+            VALUE "ProductName", "FaceRecognitionObjectDetection"
+            VALUE "ProductVersion", "1.0.9.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

@@ -18,14 +18,44 @@ What it does:
 - sends actions to the client from console commands (type `help`)
 - writes everything to `mock_server.log` too
 
+## Simulation on one PC (Wi-Fi off)
+
+The mock follows the client's `SERVER_ADDRESS` (`Config.hpp`), never the other way round, so the client is the same build that ships.
+
+```powershell
+cmake --preset Win_x64-simulation        # the release client with a console for its logs
+cmake --build --preset build-Win_x64-simulation --target Client_L3 Mock_Server
+tools\simulation\run_simulation.ps1
+```
+
+**What the script checks before starting:**
+- Wi-Fi is off and the internet is not reachable. The client signs out when it can reach the internet.
+- Port 8000 is free.
+- The Webcam UC300 is plugged in. A missing camera is only a warning.
+
+**What it starts:**
+- `Mock_Server` **as Administrator**, so it can add `192.168.1.24` to this PC; see "Running it".
+- The client, in its own window.
+
+The client **really locks and signs out**, so save your work or use a test account.
+
 ## Running it
 
 ```
-Mock_Server.exe [--port 8000] [--frames frames] [--log mock_server.log] [--no-auto-reply]
+Mock_Server.exe [--port <port>] [--frames frames] [--log mock_server.log] [--no-auto-reply]
 ```
 
-On the client side, set `SERVER_ADDRESS` in `include/Config.hpp` to the mock's PC and port
-(it prints its addresses at start), e.g. `"192.168.1.50:8000"`, and rebuild the client.
+The mock follows the client's `SERVER_ADDRESS` in `include/Config.hpp`, which both programs are built with:
+
+- **Port:** by default it listens on the port in `SERVER_ADDRESS` (`8000`), on every address of the PC.
+- **If the host (`192.168.1.24`) is not an address of this PC:**
+  - The mock **adds it** to an active network adapter. It prefers one with no gateway, such as the VMware host-only adapter that stays up with Wi-Fi off.
+  - The added address is only for reaching the mock: it is not used for this PC's other traffic.
+  - It is removed when you type `quit` or close the window. If the mock is killed, it expires on its own after 12 hours.
+  - Adding an address needs **Administrator**. Run the mock elevated.
+  - Don't do this on the real network while the real server at that address is up.
+- **Success:** the mock prints `OK: clients connect to 192.168.1.24:8000 … and this mock is there`. Otherwise it prints a warning that says why.
+
 Allow the port through Windows Firewall on the mock's PC.
 
 Before testing on a client PC:

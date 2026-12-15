@@ -17,7 +17,15 @@
  * the action and reason names. Commands typed in the console send actions to the clients
  * (type "help").
  *
- * Usage: Mock_Server [--port 8000] [--frames frames] [--log mock_server.log] [--no-auto-reply]
+ * The default port is the one in the client's SERVER_ADDRESS (Config.hpp). At start it
+ * checks whether this PC has that address, so you know whether clients built with the
+ * current Config.hpp will reach it.
+ *
+ * Usage: Mock_Server [--port <port>] [--frames frames] [--log mock_server.log] [--no-auto-reply]
+ *
+ * The mock follows the client's SERVER_ADDRESS (Config.hpp), never the other way round:
+ * if that host (e.g. 192.168.1.24) is not an address of this PC, the mock adds it to an
+ * active local adapter (needs Administrator), listens on it and removes it on quit.
  */
 
 #include <websocketpp/config/asio_no_tls.hpp>
@@ -32,6 +40,14 @@
 #endif
 
 #include "Datatypes.hpp"
+#include "Config.hpp" // SERVER_ADDRESS: the address the client connects to
+
+#ifdef _WIN32
+#include <iphlpapi.h>
+#include <ws2tcpip.h>
+#pragma comment(lib, "iphlpapi.lib")
+#pragma comment(lib, "ws2_32.lib")
+#endif
 
 #include <cctype>
 #include <chrono>
@@ -571,9 +587,171 @@ void PrintAddresses(uint16_t port)
         Log("  <this PC's IP address>:" + std::to_string(port) + "   (see ipconfig)");
 }
 
+/// SERVER_ADDRESS ("host:port") from the client's Config.hpp
+struct ClientTarget
+{
+    std::string host;
+    uint16_t port = 8000;
+};
+
+ClientTarget ParseServerAddress(const std::string &address)
+{
+    ClientTarget t;
+    const size_t colon = address.rfind(':');
+    t.host = address.substr(0, colon);
+    if (colon != std::string::npos)
+    {
+        try
+        {
+            t.port = static_cast<uint16_t>(std::stoi(address.substr(colon + 1)));
+        }
+        catch (const std::exception &)
+        {
+        }
+    }
+    return t;
+}
+
+/// true if `host` is an address of this PC: binding a socket to it only works then
+bool IsThisPc(const std::string &host)
+{
+    try
+    {
+        websocketpp::lib::asio::io_service io;
+        websocketpp::lib::asio::ip::tcp::resolver resolver(io);
+        for (const auto &result : resolver.resolve(host, ""))
+        {
+            websocketpp::lib::asio::ip::tcp::socket socket(io);
+            websocketpp::lib::asio::error_code ec;
+            const auto address = result.endpoint().address();
+            socket.open(address.is_v4() ? websocketpp::lib::asio::ip::tcp::v4() : websocketpp::lib::asio::ip::tcp::v6(), ec);
+            if (ec)
+                continue;
+            socket.bind(websocketpp::lib::asio::ip::tcp::endpoint(address, 0), ec);
+            if (!ec)
+                return true;
+        }
+    }
+    catch (const std::exception &)
+    {
+    }
+    return false;
+}
+
+#ifdef _WIN32
+/* ------------------------------------------- borrowing SERVER_ADDRESS's IP */
+
+/// The address this mock added to the PC (removed on quit), and on which adapter
+MIB_UNICASTIPADDRESS_ROW g_added_row;
+bool g_added = false;
+
+void RemoveBorrowedAddress()
+{
+    if (!g_added)
+        return;
+    g_added = false;
+    if (DeleteUnicastIpAddressEntry(&g_added_row) == NO_ERROR)
+        Log("Removed the borrowed address from this PC");
+}
+
+BOOL WINAPI ConsoleCtrl(DWORD)
+{
+    RemoveBorrowedAddress(); // window closed or Ctrl+C: do not leave the address behind
+    return FALSE;
+}
+
+/// Adds `ip` (/32) to an active adapter so this mock can be reached at it.
+/// Picks an adapter that is up, not loopback or tunnel, preferring one without a gateway
+/// (e.g. VMware host-only), so normal traffic is not affected.
+bool BorrowAddress(const std::string &ip)
+{
+    IN_ADDR addr;
+    if (inet_pton(AF_INET, ip.c_str(), &addr) != 1)
+    {
+        Log("SERVER_ADDRESS host \"" + ip + "\" is not an IPv4 address: cannot add it to this PC");
+        return false;
+    }
+
+    ULONG size = 0;
+    GetAdaptersAddresses(AF_INET, GAA_FLAG_INCLUDE_GATEWAYS, nullptr, nullptr, &size);
+    std::vector<unsigned char> buf(size ? size : 1);
+    auto *list = reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buf.data());
+    if (GetAdaptersAddresses(AF_INET, GAA_FLAG_INCLUDE_GATEWAYS, nullptr, list, &size) != NO_ERROR)
+        return false;
+
+    IP_ADAPTER_ADDRESSES *chosen = nullptr;
+    for (IP_ADAPTER_ADDRESSES *a = list; a; a = a->Next)
+    {
+        if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK || a->IfType == IF_TYPE_TUNNEL)
+            continue;
+        if (!chosen || (chosen->FirstGatewayAddress && !a->FirstGatewayAddress))
+            chosen = a;
+    }
+    if (!chosen)
+    {
+        Log("No active network adapter to add " + ip + " to. Enable one (a VMware or loopback adapter works with Wi-Fi off).");
+        return false;
+    }
+
+    InitializeUnicastIpAddressEntry(&g_added_row);
+    g_added_row.Address.si_family = AF_INET;
+    g_added_row.Address.Ipv4.sin_addr = addr;
+    g_added_row.InterfaceLuid = chosen->Luid;
+    g_added_row.OnLinkPrefixLength = 32;
+    g_added_row.SkipAsSource = TRUE;   // never used for this PC's other traffic
+    g_added_row.DadState = IpDadStatePreferred;
+    g_added_row.ValidLifetime = 12 * 3600; // safety net if the mock is killed: gone after 12 h
+    g_added_row.PreferredLifetime = 12 * 3600;
+
+    char adapter[256] = {};
+    WideCharToMultiByte(CP_UTF8, 0, chosen->FriendlyName, -1, adapter, sizeof(adapter), nullptr, nullptr);
+    const DWORD rc = CreateUnicastIpAddressEntry(&g_added_row);
+    if (rc == ERROR_ACCESS_DENIED)
+    {
+        Log("Cannot add " + ip + " to this PC: run Mock_Server as Administrator.");
+        return false;
+    }
+    if (rc != NO_ERROR && rc != ERROR_OBJECT_ALREADY_EXISTS)
+    {
+        Log("Cannot add " + ip + " to adapter \"" + adapter + "\": error " + std::to_string(rc));
+        return false;
+    }
+    if (rc == NO_ERROR)
+    {
+        g_added = true;
+        SetConsoleCtrlHandler(ConsoleCtrl, TRUE);
+    }
+    Log("Added " + ip + " to adapter \"" + adapter + "\" (removed when the mock quits)");
+    Sleep(1500); // let the address become usable
+    return true;
+}
+#endif
+
+/// Makes this mock reachable at the client's SERVER_ADDRESS, or says why it is not
+void FollowClientTarget(const ClientTarget &target, uint16_t port)
+{
+    const std::string wanted = target.host + ":" + std::to_string(target.port);
+    bool here = IsThisPc(target.host);
+#ifdef _WIN32
+    if (!here)
+        here = BorrowAddress(target.host) && IsThisPc(target.host);
+#endif
+    if (here && port == target.port)
+    {
+        Log("OK: clients connect to " + wanted + " (SERVER_ADDRESS in Config.hpp), and this mock is there.");
+        return;
+    }
+    Log("**********************************************************************");
+    if (!here)
+        Log("WARNING: clients connect to " + wanted + " (SERVER_ADDRESS in Config.hpp), which this mock cannot serve on this PC.");
+    if (port != target.port)
+        Log("WARNING: listening on port " + std::to_string(port) + " but clients use port " + std::to_string(target.port) + ".");
+    Log("**********************************************************************");
+}
+
 void Usage()
 {
-    std::cout << "Usage: Mock_Server [--port 8000] [--frames frames] [--log mock_server.log] [--no-auto-reply]\n";
+    std::cout << "Usage: Mock_Server [--port <port, default from SERVER_ADDRESS>] [--frames frames] [--log mock_server.log] [--no-auto-reply]\n";
 }
 } // namespace
 
@@ -583,7 +761,8 @@ int main(int argc, char **argv)
     // User names may be Arabic: print UTF-8
     SetConsoleOutputCP(CP_UTF8);
 #endif
-    uint16_t port = 8000;
+    const ClientTarget target = ParseServerAddress(SERVER_ADDRESS);
+    uint16_t port = target.port; // same port the client uses
     std::string frames_dir = "frames";
     std::string log_path = "mock_server.log";
     bool auto_reply = true;
@@ -610,6 +789,9 @@ int main(int argc, char **argv)
     if (!log_path.empty())
         g_log_file.open(log_path.c_str(), std::ios::app);
 
+    // Follow the client: be reachable at SERVER_ADDRESS (listening is on every address)
+    FollowClientTarget(target, port);
+
     MockServer server(port, frames_dir, auto_reply);
     std::thread server_thread([&server, port]() {
         try
@@ -622,8 +804,7 @@ int main(int argc, char **argv)
         }
     });
 
-    Log("Mock server listening on port " + std::to_string(port) + ". Set SERVER_ADDRESS in the client's Config.hpp to one of:");
-    PrintAddresses(port);
+    Log("Mock server listening on port " + std::to_string(port) + " on every address of this PC");
     Log(std::string("Auto reply ") + (auto_reply ? "on" : "off") + ", latest frames saved in \"" + frames_dir + "\", log in \"" + log_path + "\"");
     PrintHelp();
 
@@ -678,6 +859,9 @@ int main(int argc, char **argv)
             std::cout << "Unknown command \"" << command << "\": type help\n";
     }
 
+#ifdef _WIN32
+    RemoveBorrowedAddress();
+#endif
     server.Stop();
     server_thread.join();
     Log("Mock server stopped");

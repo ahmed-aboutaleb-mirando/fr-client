@@ -100,6 +100,10 @@ if (WIN32)
         oleaut32.lib
         strmiids.lib
         uuid.lib
+        # Tray icon and restart watch (ClientResilience.cpp)
+        shell32.lib
+        user32.lib
+        advapi32.lib
     )
 endif()
 
@@ -126,6 +130,8 @@ set(__SRC
     ${SRC_PATH}/WSClientEndpoint.cpp
     ${SRC_PATH}/ActionManager.cpp
     ${SRC_PATH}/WarningPopup.cpp
+    ${SRC_PATH}/Resilience.cpp
+    ${SRC_PATH}/ClientResilience.cpp
 )
 
 # Set the library path for includes
@@ -167,6 +173,40 @@ target_include_directories(${PROJECT_NAME} PRIVATE ${__LIBs}/include)
 target_link_libraries(${PROJECT_NAME} PUBLIC ${OpenCV_LIBRARIES})
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     target_link_libraries(${PROJECT_NAME} PUBLIC ${WIN_LIBRARIES})
+endif()
+
+# Simulation build (preset Win_x64-simulation): the Release client with a console that
+# shows its logs. It uses the same SERVER_ADDRESS (Config.hpp); Mock_Server makes itself
+# reachable at that address on this PC. Everything else, including real lock and sign
+# out, is the Release behavior.
+option(SIMULATION "Release client with a console and its logs, for tests with Mock_Server" OFF)
+if(SIMULATION)
+    message(STATUS "SIMULATION build: console logs on")
+    target_compile_definitions(${PROJECT_NAME} PRIVATE DEBUG_MODE)
+endif()
+
+# Release: no console window (nothing to close by accident); main() stays the entry point.
+# Debug and simulation builds keep the console for DEBUG_LOG.
+if(WIN32 AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT SIMULATION)
+    set_target_properties(${PROJECT_NAME} PROPERTIES WIN32_EXECUTABLE ON)
+    target_link_options(${PROJECT_NAME} PRIVATE /ENTRY:mainCRTStartup)
+endif()
+
+# ClientL3Guard.exe: keeps Client_L3.exe running and runs the installer's stop and
+# uninstall-password steps. Static CRT: it must run with no DLLs next to it (the
+# installer also runs it from a temporary copy).
+if(WIN32)
+    add_executable(ClientL3Guard WIN32
+        ${SRC_PATH}/guard/Guard.cpp
+        ${SRC_PATH}/guard/Guard.rc
+        ${SRC_PATH}/Resilience.cpp
+    )
+    target_include_directories(ClientL3Guard PRIVATE ${CMAKE_SOURCE_DIR}/include ${SRC_PATH}/guard)
+    target_compile_definitions(ClientL3Guard PRIVATE UNICODE _UNICODE)
+    target_link_libraries(ClientL3Guard PRIVATE taskschd.lib ole32.lib oleaut32.lib bcrypt.lib advapi32.lib user32.lib shell32.lib)
+    set_property(TARGET ClientL3Guard PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    # CMAKE_CXX_FLAGS forces /MD above: the later /MT wins
+    target_compile_options(ClientL3Guard PRIVATE $<$<CONFIG:Release>:/MT> $<$<CONFIG:Debug>:/MTd>)
 endif()
 
 # Mock server (tools/mock_server): stands in for the real server to test the client.

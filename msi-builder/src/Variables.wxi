@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Variables.wxi - Include in every .wxs: <?include Variables.wxi ?>
+-->
+<Include xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <!-- ══ Product identity ════════════════════════════════════════════════
+       Same identity as the deployed FaceRecognitionObjectDetection 1.0.0 / 1.0.5:
+       keep UpgradeCode SAME in every update and raise ProductVersion each release
+       (the ProductCode is generated new for every build). -->
+  <?define ProductName        = "FaceRecognitionObjectDetection" ?>
+  <?define Manufacturer       = "Mirando" ?>
+  <?define ProductVersion     = "1.0.9" ?>
+  <?define UpgradeCode        = "AD1FEF89-3FDB-4F3A-B616-A8197D2E1863" ?>
+
+  <!-- ══ Executables ═════════════════════════════════════════════════════ -->
+  <?define ClientAppExe       = "Client_L3.exe" ?>
+  <?define GuardExe           = "ClientL3Guard.exe" ?>
+
+  <!-- ══ Autostart: HKCU\Software\Microsoft\Windows\CurrentVersion\Run value
+       (same name as earlier versions, so it is replaced, not duplicated) -->
+  <?define RunValueName       = "FaceRecognitionObjectDetection_x32" ?>
+
+  <!-- ══ Source directories ══════════════════════════════════════════════ -->
+  <?define BinDir             = "$(sys.SOURCEFILEDIR)..\bin\" ?>
+
+</Include>

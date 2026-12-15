@@ -289,6 +289,14 @@ void NORMAL_CLIENT::Check_CameraRemoved()
  */
 void NORMAL_CLIENT::Check_EthernetRemoved()
 {
+    if (!ETHERNET_CHECK_ENABLE)
+    {
+        // Check turned off in Config.hpp: never report a removed cable
+        att_ethernet_bad_checks = 0;
+        att_flag_ETHERNET_CABLE_REMOVED.store(UNSET, std::memory_order_relaxed);
+        return;
+    }
+
     char ipv4_buffer[INET6_ADDRSTRLEN] = {0};
     sockaddr_in *ipv4 = nullptr;
     ULONG dwSize = 0;

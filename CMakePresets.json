@@ -47,6 +47,21 @@
             }
         },
         {
+            "name": "Win_x64-simulation",
+            "inherits": "windows-base",
+            "displayName": "Windows x64 Simulation (client + Mock_Server on this PC)",
+            "architecture": {
+                "value": "x64",
+                "strategy": "external"
+            },
+            "environment": {"BUILD_TYPE": "Release"},
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "architecture": "x86_64",
+                "SIMULATION": "ON"
+            }
+        },
+        {
             "name": "Win_x64-release",
             "inherits": "windows-base",
             "displayName": "Windows x64 Release",
@@ -108,6 +123,12 @@
         }
     ],
     "buildPresets": [
+        {
+            "name": "build-Win_x64-simulation",
+            "displayName": "Build Windows x64 Simulation",
+            "configurePreset": "Win_x64-simulation",
+            "configuration": "Release"
+        },
         {
             "name": "build-Win_x64-release",
             "displayName": "Build Windows x64 Release",

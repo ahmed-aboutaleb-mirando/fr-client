@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  No custom action DLL: three plain MSI EXE custom actions that run our own ClientL3Guard.exe.
+  Type 2  = exe stored in the Binary table (works before the files are installed / after removal)
+  Type 18 = exe installed with the product
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <?include Variables.wxi ?>
+
+  <Fragment>
+    <Binary Id="GuardBin" SourceFile="$(var.BinDir)$(var.GuardExe)" />
+
+    <!-- The guard always asks for the password in a dialog (no command-line password).
+         Exit code 0 = correct password; anything else cancels the uninstall. -->
+    <CustomAction Id="CA_CheckUninstallPassword" BinaryRef="GuardBin"
+                  ExeCommand="--check-uninstall-password"
+                  Execute="immediate" Return="check" />
+
+    <!-- Stops this user's guard and client (any version) before files are replaced or removed -->
+    <CustomAction Id="CA_StopClient" BinaryRef="GuardBin"
+                  ExeCommand="--stop [STOP_EXTRA]"
+                  Execute="immediate" Return="ignore" />
+
+    <!-- Starts the installed guard, which starts the client -->
+    <CustomAction Id="CA_LaunchGuard" FileRef="FILE_Guard"
+                  ExeCommand="--start"
+                  Execute="immediate" Return="asyncNoWait" />
+  </Fragment>
+</Wix>
