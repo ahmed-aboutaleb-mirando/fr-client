@@ -104,8 +104,10 @@ protected:
     void StartFaultCountdown(reasons_t reason);
     /// The fault for this reason is gone; cancels the countdown when none remain. Thread-safe.
     void ClearFault(reasons_t reason);
-    /// Forget the no-face / wrong-user / spoof streaks and close their popups (e.g. on a
-    /// session lock or unlock, so a streak from before does not count after). Thread-safe.
+    /// Forget the spoof / cable streaks and close the detection popups (e.g. on a
+    /// session lock or unlock). The wrong-user and no-face counts are kept across
+    /// lock/unlock and are only reset by a frame with the user present (ReasonEmpty).
+    /// Thread-safe.
     void ResetDetectionCounters();
 
     /**

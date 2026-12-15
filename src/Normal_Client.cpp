@@ -619,7 +619,8 @@ void NORMAL_CLIENT::UpdateState()
         Disconnect_Server(1000, "Session locked or inactive");
         att_sending_data.erase("image");
         att_encoding_capture_frame.clear();
-        // A no-face / wrong-user streak from before the lock must not count after the unlock
+        // Wrong-user and no-face counts are kept so they continue after the unlock;
+        // only spoof/cable streaks are cleared here.
         ResetDetectionCounters();
         // The server's pause belonged to the connection just closed
         att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);

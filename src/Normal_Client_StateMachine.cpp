@@ -305,8 +305,9 @@ void NORMAL_CLIENT::State_SESSION_INACTIVE(NormalClinetStates &nextState)
     else
     {
         // Session active again - restart from INIT (camera, then server connection).
-        // Start clean: drop face streaks and a pause that a late message from the old
-        // connection may have set; the new connection's server can pause again.
+        // Start clean: drop spoof/cable streaks and a pause that a late message from the
+        // old connection may have set; wrong-user and no-face counts continue until a
+        // frame with the user present resets them.
         DEBUG_LOG("Transition to INIT: session is active again.");
         ResetDetectionCounters();
         att_flag_CLINET_PAUSE.store(UNSET, std::memory_order_relaxed);

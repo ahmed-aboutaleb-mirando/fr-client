@@ -324,8 +324,8 @@ fun_status_t ActionManager::ReasonWrongUser()
         {
             local_fun_statuse = FUN_ERROR;
         }
-        // Reset the accumulated attempts, so an unlock does not start at the threshold
-        att_lock_screen_wrong_user_accumulated = 0;
+        // Keep the count at the threshold: after unlocking, another wrong-user frame
+        // locks again at once. Only a non-wrong-user frame (ReasonEmpty) resets it.
     }
     else
     {
@@ -361,8 +361,8 @@ fun_status_t ActionManager::ReasonNoFace()
         {
             local_fun_statuse = FUN_ERROR;
         }
-        // Reset the accumulated attempts if successful
-        att_lock_screen_no_face_accumulated = 0;
+        // Keep the count at the threshold: after unlocking, another no-face frame
+        // locks again at once. Only a frame with a face (ReasonEmpty) resets it.
     }
     else
     {
@@ -459,7 +459,16 @@ fun_status_t ActionManager::ReasonEmpty()
 void ActionManager::ResetDetectionCounters()
 {
     std::lock_guard<std::mutex> lock(att_action_mutex);
-    ReasonEmpty();
+    // The wrong-user and no-face streaks deliberately survive a screen lock/unlock:
+    // after unlocking, the next matching frame keeps counting from where it stopped
+    // and a frame with the right user present (ReasonEmpty / NO_ACTION) resets both.
+    att_signed_out_spoof_image_accumulated = 0;
+    att_error_cable_remove_accumulated = 0;
+
+    att_no_face_popup.Close();
+    att_no_face_popup_shown = false;
+    att_wrong_user_popup.Close();
+    att_wrong_user_popup_shown = false;
 }
 
 /* The five handlers below run when the SERVER sends these reasons, and act at once.
