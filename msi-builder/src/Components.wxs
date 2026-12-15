@@ -51,6 +51,21 @@
                        Value="&quot;[INSTALLFOLDER]$(var.GuardExe)&quot;"
                        KeyPath="yes" />
       </Component>
+      <!-- Startup folder shortcut (StartupFolder) next to the Run value -->
+      <Component Id="CMP_StartupShortcut" Guid="7B0B4D0A-4C83-4B4E-A5F7-3E6F2A1C9D44">
+        <Shortcut Id="SC_StartupGuard"
+                  Directory="StartupFolder"
+                  Name="$(var.ProductName)"
+                  Description="$(var.ProductName)"
+                  Target="[INSTALLFOLDER]$(var.GuardExe)"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\$(var.Manufacturer)\$(var.ProductName)"
+                       Name="StartupShortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
     </ComponentGroup>
   </Fragment>
 

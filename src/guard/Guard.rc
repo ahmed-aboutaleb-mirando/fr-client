@@ -16,8 +16,8 @@ BEGIN
 END
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,9,0
- PRODUCTVERSION 1,0,9,0
+ FILEVERSION 1,0,0,0
+ PRODUCTVERSION 1,0,0,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -27,11 +27,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Mirando"
             VALUE "FileDescription", "FaceRecognitionObjectDetection"
-            VALUE "FileVersion", "1.0.9.0"
+            VALUE "FileVersion", "1.0.0.0"
             VALUE "InternalName", "ClientL3Guard"
             VALUE "OriginalFilename", "ClientL3Guard.exe"
             VALUE "ProductName", "FaceRecognitionObjectDetection"
-            VALUE "ProductVersion", "1.0.9.0"
+            VALUE "ProductVersion", "1.0.0.0"
         END
     END
     BLOCK "VarFileInfo"

@@ -4,10 +4,21 @@ Installs the client **for the current user only**. There is no UAC prompt, no se
 
 | | |
 |---|---|
-| Install folder | `%LOCALAPPDATA%\Programs\Mirando\FaceRecognitionObjectDetection` |
+| ProductName | `FaceRecognitionObjectDetection` |
+| Manufacturer | `Mirando` |
+| ProductVersion | `1.0.0` |
+| ProductCode | `{6ED2AAB5-7ECE-48B8-8462-BB3BE94906EF}`: fixed for this version; a new version needs a new ProductCode |
+| Install folder | `%LOCALAPPDATA%\Programs\Mirando\FaceRecognitionObjectDetection` (`APPDIR` / `INSTALLFOLDER`) |
 | Autostart | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` → `FaceRecognitionObjectDetection_x32` = `"…\ClientL3Guard.exe"` |
+| Startup folder | `StartupFolder` shortcut → `ClientL3Guard.exe` |
 | Backstop | Per-user scheduled task `Mirando FaceRecognitionObjectDetection Guard <SID>`, every minute |
 | UpgradeCode | `{AD1FEF89-3FDB-4F3A-B616-A8197D2E1863}`: the same as 1.0.0 and 1.0.5. **Never change it.** |
+| Upgrade behavior | Same `UpgradeCode` versions `0.0.1 .. 1.0.0` are removed on install; a newer version blocks this one. To update: same `UpgradeCode`, higher `ProductVersion`, new `ProductCode`. |
+
+The original 1.0.0 package was built with Advanced Installer 21.3.1. This repository
+builds the equivalent per-user package with WiX v4 and ships the x64 VC++ runtime
+app-local (`bin\msvcp140.dll`, `vcruntime140*.dll`, `concrt140.dll`) instead of chaining
+the system-wide x86/x64 VC++ redistributables, because a per-user install has no elevation.
 
 ## How it stays running
 

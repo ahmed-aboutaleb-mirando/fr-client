@@ -9,6 +9,7 @@
   <Package Name="$(var.ProductName)"
            Manufacturer="$(var.Manufacturer)"
            Version="$(var.ProductVersion)"
+           ProductCode="$(var.ProductCode)"
            UpgradeCode="$(var.UpgradeCode)"
            Language="1033"
            Codepage="1252"
@@ -16,8 +17,11 @@
            Scope="perUser"
            Compressed="yes">
 
-    <!-- Removes earlier versions (1.0.0, 1.0.5, ...) with the same UpgradeCode -->
-    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <!-- Removes versions 0.0.1 .. 1.0.0 with the same UpgradeCode on install
+         (AllowSameVersionUpgrades also replaces a 1.0.0 install). A newer version
+         with the same UpgradeCode blocks this one. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Feature Id="ProductFeature" Title="$(var.ProductName)" Level="1">

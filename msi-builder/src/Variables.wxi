@@ -6,12 +6,13 @@
 
   <!-- ══ Product identity ════════════════════════════════════════════════
        Same identity as the deployed FaceRecognitionObjectDetection 1.0.0 / 1.0.5:
-       keep UpgradeCode SAME in every update and raise ProductVersion each release
-       (the ProductCode is generated new for every build). -->
+       keep UpgradeCode SAME in every update. ProductCode is fixed for this version;
+       a newer release must get a NEW ProductCode and a higher ProductVersion. -->
   <?define ProductName        = "FaceRecognitionObjectDetection" ?>
   <?define Manufacturer       = "Mirando" ?>
-  <?define ProductVersion     = "1.0.9" ?>
+  <?define ProductVersion     = "1.0.0" ?>
   <?define UpgradeCode        = "AD1FEF89-3FDB-4F3A-B616-A8197D2E1863" ?>
+  <?define ProductCode        = "6ED2AAB5-7ECE-48B8-8462-BB3BE94906EF" ?>
 
   <!-- ══ Executables ═════════════════════════════════════════════════════ -->
   <?define ClientAppExe       = "Client_L3.exe" ?>
